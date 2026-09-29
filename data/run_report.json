@@ -1,7 +1,7 @@
 {
-  "mode": "daily",
-  "generated_at_utc": "2026-09-29T15:49:12+00:00",
-  "duration_min": 0.0,
+  "mode": "recover",
+  "generated_at_utc": "2026-09-29T17:26:00+00:00",
+  "duration_min": 0.1,
   "asof": "2026-09-29",
   "universe": 2564,
   "rows": 2564,
