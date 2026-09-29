@@ -36,14 +36,33 @@ The included data snapshot is committed so the dashboard has data on first deplo
 - **Deploy**. It installs `requirements.txt` and serves a public URL — share it with anyone.
 - Auto-redeploys on every producer push, so viewers always see the latest snapshot.
 
+## Dashboard views (sidebar radio)
+- **📊 Screener** — the staged momentum/volume funnel (unchanged behaviour).
+- **🏢 Sector analysis** — universe → sector rollup → top-5 leaders per sector (🔻-tagged when
+  near their 52-week low) → Sector › Industry › Basic-industry hierarchy drill-down.
+- **🔄 Data refresh** — trigger the producer and see coverage counts (below).
+- Tables use **AgGrid**: every column header has an inline **type-to-filter** box, plus a
+  multiselect bar to pick sector/cap-tier/industry from a list. (The Excel *checkbox* set-filter
+  is AG Grid **Enterprise/paid** — not used; type-to-filter + multiselect give the same power for
+  free.) Requires `streamlit-aggrid` in `requirements.txt`.
+
 ## How refresh works
 - **Automatic:** the GitHub Actions cron (18:00 IST, Mon–Fri) pulls fresh data, commits it,
   and Streamlit auto-redeploys. No machine of yours is involved.
-- **Manual, from GitHub (zero setup):** Actions tab → **daily-producer** → **Run workflow**.
-- **Manual, from inside the dashboard (optional):** a **🔄 Refresh data now** button that
-  fires the same Actions workflow via the GitHub API — runs entirely on GitHub, no local
-  machine. It only appears when a token is configured (below); otherwise the app is a clean
-  read-only viewer.
+- **Manual, from GitHub (zero setup):** Actions tab → **daily-producer** → **Run workflow**
+  (pick a **mode**: `daily` / `recover` / `fundamentals`).
+- **Manual, from the dashboard's 🔄 Data-refresh view (optional):** three buttons, all firing the
+  same workflow via the GitHub API — entirely on GitHub, no local machine:
+  - **Refresh price data** (`daily`) — OHLCV for the whole universe; *disabled once a run has
+    happened today* and while a run is in progress.
+  - **Retry missing records** (`recover`) — re-pulls only the symbols missing from the last
+    snapshot and splices them in.
+  - **Refresh fundamentals** (`fundamentals`) — forces a full market-cap/shares/sector re-pull.
+  Buttons appear only when a token is configured (below); otherwise the view is a read-only notice.
+- **Coverage counts** (OHLCV X/2564, market cap, sector, full-history, missing list) come from
+  `data/run_report.json`, which the producer commits each run. **Live run status** (in-progress /
+  succeeded / failed) is polled from GitHub; the *counts* update a few minutes later, once the run
+  finishes and the app redeploys. Live per-symbol progress isn't possible with a remote producer.
 - The dashboard always shows a green/amber **freshness banner** so viewers know the vintage.
 
 ### Enable the in-dashboard refresh button

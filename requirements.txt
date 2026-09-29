@@ -3,3 +3,4 @@ pandas==3.0.6
 pyarrow==25.0.1
 yfinance==1.7.0
 requests==2.32.3
+streamlit-aggrid==1.2.1.post2
