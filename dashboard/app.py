@@ -5,10 +5,9 @@
   🔄 Data refresh    trigger the GitHub Actions producer (price / retry-missing / fundamentals)
                      and see how much of the universe came through (from data/run_report.json)
 
-Tables use AgGrid: every column header has an inline type-to-filter box (community edition;
-the Excel checkbox set-filter is Enterprise/paid), and a multiselect bar above each table lets
-you pick categorical values (sector / cap tier / industry) from a list. Click any row to open
-that stock's detail page. Prices are split/bonus adjusted (auto_adjust), so no events ledger.
+Tables are native st.dataframe with a multiselect filter bar above each one (pick sector /
+cap tier / industry from a list). Click any row to open that stock's detail page. Prices are
+split/bonus adjusted (auto_adjust), so there is no separate events ledger.
 
 Run:  streamlit run dashboard/app.py
 """
@@ -18,7 +17,6 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from st_aggrid import AgGrid, GridOptionsBuilder
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
@@ -175,15 +173,26 @@ _UNIVERSE_COLS = ["symbol", "alerts", "price", "cap_tag", "market_cap_cr",
 _NEARLOW_COLS = ["symbol", "alerts", "price", "low_52w_calc", "pct_from_low",
                  "high_52w_calc", "market_cap_cr", "up_days_5", "daily_volume",
                  "weekly_avg_volume", "cap_tag", "sector"]
-_NUMERIC = {"price", "low_52w_calc", "high_52w_calc", "market_cap_cr", "daily_volume",
-            "weekly_avg_volume", "weekly_volume", "monthly_volume", "up_days_5",
-            "mcap_rank_overall", "mcap_rank_in_sector", "pct_from_low", "n_stocks",
-            "total_mcap_cr", "near_low_count"}
+_COL_CFG = {
+    "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
+    "total_mcap_cr": st.column_config.NumberColumn("Sector Mkt Cap (Cr)", format="%.0f"),
+    "daily_volume": st.column_config.NumberColumn("Vol (today)", format="%d"),
+    "weekly_avg_volume": st.column_config.NumberColumn("Vol (wk avg)", format="%d"),
+    "up_days_5": st.column_config.NumberColumn("Up days /5", format="%d"),
+    "daily_ret_5": st.column_config.ListColumn("Last 5 daily %"),
+    "price": st.column_config.NumberColumn("Price", format="%.2f"),
+    "low_52w_calc": st.column_config.NumberColumn("52w low", format="%.2f"),
+    "high_52w_calc": st.column_config.NumberColumn("52w high", format="%.2f"),
+    "pct_from_low": st.column_config.NumberColumn("% above 52w low", format="%.2f%%"),
+    "alerts": st.column_config.TextColumn("Alerts"),
+    "n_stocks": st.column_config.NumberColumn("# stocks", format="%d"),
+    "near_low_count": st.column_config.NumberColumn("# near low", format="%d"),
+}
 
 
 def cat_filter_bar(d, key, cols=("sector", "cap_tag", "industry")):
-    """Multiselect 'pick from a list' filters (the tick-list experience AgGrid community
-    can't do in-header). Returns the filtered frame."""
+    """Multiselect 'pick from a list' filters for categorical columns. Returns the
+    filtered frame."""
     avail = [c for c in cols if c in d.columns]
     if not avail:
         return d
@@ -197,59 +206,30 @@ def cat_filter_bar(d, key, cols=("sector", "cap_tag", "industry")):
     return out
 
 
-def _selected_symbol(grid):
-    try:
-        sel = grid.selected_rows
-    except Exception:
-        sel = grid.get("selected_rows") if isinstance(grid, dict) else None
-    if sel is None:
-        return None
-    if isinstance(sel, pd.DataFrame):
-        return None if sel.empty else str(sel.iloc[0].get("symbol"))
-    if isinstance(sel, list) and sel:
-        return str(sel[0].get("symbol"))
-    return None
-
-
-def aggrid_table(stage_df, key, cols, sort_col="market_cap_cr", height=480, on_click=True):
-    """AgGrid with per-column inline (floating) filters, sort, and single-row select.
-    Clicking a row opens that stock's detail page."""
+def clickable_table(stage_df, key, cols, sort_col="market_cap_cr", height=520, on_click=True):
+    """Render a selectable st.dataframe; clicking a row opens that stock's detail page."""
     if stage_df is None or stage_df.empty:
         st.info("No stocks match the current filters.")
         return
-    shown = [c for c in cols if c in stage_df.columns]
-    d = stage_df[shown]
-    if sort_col in shown:
-        d = d.sort_values(sort_col, ascending=False)
+    d = stage_df.sort_values(sort_col, ascending=False) if sort_col in stage_df.columns else stage_df
     d = d.reset_index(drop=True)
-    # AgGrid can't hash list/array cells (daily_ret_5 etc.) — render them as text.
-    for c in shown:
-        if d[c].dtype == object and d[c].map(lambda v: isinstance(v, (list, tuple))
-                                             or hasattr(v, "tolist")).any():
-            d[c] = d[c].map(lambda v: ", ".join(str(x) for x in v)
-                            if isinstance(v, (list, tuple)) or hasattr(v, "tolist") else v)
-
-    gb = GridOptionsBuilder.from_dataframe(d)
-    gb.configure_default_column(filter=True, floatingFilter=True, sortable=True,
-                                resizable=True, minWidth=110)
-    for c in shown:
-        gb.configure_column(
-            c, filter="agNumberColumnFilter" if c in _NUMERIC else "agTextColumnFilter")
+    shown = [c for c in cols if c in d.columns]
     if on_click:
-        gb.configure_selection("single", use_checkbox=False)
-    if on_click:
-        st.caption("👆 Type in any column header to filter · click a row to open its detail page.")
-    else:
-        st.caption("👆 Type in any column header to filter.")
-    grid = AgGrid(
-        d, gridOptions=gb.build(), height=height, theme="streamlit",
-        update_on=["selectionChanged"], allow_unsafe_jscode=False,
-        fit_columns_on_grid_load=False, key=f"{key}_{st.session_state.nonce}",
+        st.caption("👆 Click any row to open that stock's detail page.")
+    ev = st.dataframe(
+        d[shown], key=f"{key}_{st.session_state.nonce}",
+        on_select="rerun" if on_click else "ignore",
+        selection_mode="single-row", width="stretch", hide_index=True,
+        height=height, column_config=_COL_CFG,
     )
-    if on_click:
-        sym = _selected_symbol(grid)
-        if sym and sym != "None":
-            open_detail(sym)
+    if not on_click:
+        return
+    try:
+        rows = ev.selection.rows
+    except Exception:
+        rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
+    if rows:
+        open_detail(str(d.iloc[rows[0]]["symbol"]))
 
 
 # ============================================================ DETAIL PAGE
@@ -401,7 +381,7 @@ def page_screener():
         pct = (kept / counts[0] * 100) if counts[0] else 0
         st.success(f"**{kept:,}** of {counts[0]:,} stocks ({pct:.1f}%) pass all five stages.")
         st.markdown("**Final shortlist**")
-        aggrid_table(stages[-1][1], key="funnel_result", cols=_NEARLOW_COLS, height=340)
+        clickable_table(stages[-1][1], key="funnel_result", cols=_NEARLOW_COLS, height=340)
 
     stage_cols = [_UNIVERSE_COLS, _MOMENTUM_COLS, _MOMENTUM_COLS, _MOMENTUM_COLS, _NEARLOW_COLS]
     for i in range(5):
@@ -415,74 +395,66 @@ def page_screener():
                 st.caption(f"**{counts[i]:,}** passed · {prev - counts[i]:,} dropped here "
                            f"· from {prev:,} entering.")
             filtered = cat_filter_bar(sdf, key=f"screen{i}")
-            aggrid_table(filtered, key=f"stage{i}", cols=stage_cols[i])
+            clickable_table(filtered, key=f"stage{i}", cols=stage_cols[i])
 
 
 # ------------------------------------------------------------ Sector analysis
+_NEARLOW_STYLE = ("background-color:#1a7f37;color:white;font-weight:600;"
+                  "text-align:center;border-radius:12px")
+
+
+def _render_top5(ind_df):
+    """The top-5-by-market-cap table for one industry, with a green 'Near 52w low' pill."""
+    t = ind_df.sort_values("market_cap_cr", ascending=False).head(5).copy()
+    t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
+    show = (t[["symbol", "market_cap_cr", "price", "low_52w_calc", "pct_from_low", "Alert"]]
+            .rename(columns={"symbol": "Symbol", "market_cap_cr": "Mkt Cap (Cr)",
+                             "price": "Price", "low_52w_calc": "52w low",
+                             "pct_from_low": "% above low"}))
+    sty = (show.style
+           .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}",
+                    "52w low": "{:,.2f}", "% above low": "{:+.2f}%"}, na_rep="—")
+           .map(lambda v: _NEARLOW_STYLE if v == "Near 52w low" else "", subset=["Alert"]))
+    st.dataframe(sty, hide_index=True, width="stretch")
+
+
 def page_sector():
-    st.title("Sector analysis")
+    st.title("Sector leaders — top 5 by market cap")
     asof = df["asof"].max() if "asof" in df.columns else "?"
     _freshness_banner(asof)
-    low_pct = st.slider("“Near 52-week low” band (±%)", 1.0, 20.0, 5.0, 0.5,
-                        help="A leader is tagged 🔻 when its price is within this band of its 52w low.")
+
+    c1, c2 = st.columns([1, 2])
+    low_pct = c1.slider("“Near 52-week low” band (±%)", 1.0, 20.0, 5.0, 0.5,
+                        help="A stock gets the green tag when its price is within this band "
+                             "of its 52-week low.")
+    all_sectors = sorted(df["sector"].dropna().unique())
+    picked = c2.multiselect("Show sectors (blank = all)", all_sectors, default=[])
 
     d = df.copy()
     d["price_n"] = pd.to_numeric(d.get("price"), errors="coerce")
     d["low_n"] = pd.to_numeric(d.get("low_52w_calc"), errors="coerce")
     d["pct_from_low"] = ((d["price_n"] / d["low_n"] - 1) * 100).round(2)
     band = low_pct / 100.0
-    d["near_low"] = d["low_n"].gt(0) & d["price_n"].le(d["low_n"] * (1 + band)) & \
-        d["price_n"].ge(d["low_n"] * (1 - band))
-    d["near_low_flag"] = d["near_low"].map(lambda x: "🔻 near 52w low" if x else "")
+    d["near_low"] = (d["low_n"].gt(0) & d["price_n"].le(d["low_n"] * (1 + band))
+                     & d["price_n"].ge(d["low_n"] * (1 - band)))
 
-    # ── Stage 1: universe · Stage 2: sector rollup ────────────────────────────
-    n_sectors = d["sector"].nunique()
-    m1, m2, m3 = st.columns(3)
-    m1.metric("① Universe", f"{len(d):,}")
-    m2.metric("② Sectors", f"{n_sectors}")
-    m3.metric("Near 52w low", f"{int(d['near_low'].sum()):,}")
+    sectors = picked or all_sectors
+    # order sectors, then industries within, by total market cap (biggest first)
+    sec_order = (d[d["sector"].isin(sectors)].groupby("sector")["market_cap_cr"].sum()
+                 .sort_values(ascending=False).index.tolist())
+    st.caption(f"{len(sec_order)} sectors · top-5 market-cap stocks per industry. "
+               "🟢 green tag = trading near its 52-week low.")
 
-    st.subheader("② Sectors — rollup")
-    roll = (d.groupby("sector")
-            .agg(n_stocks=("symbol", "count"),
-                 total_mcap_cr=("market_cap_cr", "sum"),
-                 near_low_count=("near_low", "sum"),
-                 leader=("sector_leader", "first"))
-            .reset_index()
-            .sort_values("total_mcap_cr", ascending=False))
-    roll["total_mcap_cr"] = roll["total_mcap_cr"].round(0)
-    aggrid_table(roll, key="sector_roll",
-                 cols=["sector", "n_stocks", "total_mcap_cr", "near_low_count", "leader"],
-                 sort_col="total_mcap_cr", height=360, on_click=False)
-
-    # ── Stage 3: top-5 leaders per sector, near-low tagged ────────────────────
-    st.subheader("③ Top-5 leaders per sector (by market cap)")
-    st.caption("Ranked within each sector; 🔻 tags leaders trading near their 52-week low.")
-    top5 = (d.sort_values("market_cap_cr", ascending=False)
-            .groupby("sector", group_keys=False).head(5))
-    top5 = cat_filter_bar(top5, key="sector_top5", cols=("sector", "cap_tag"))
-    aggrid_table(top5, key="sector_top5_tbl",
-                 cols=["symbol", "near_low_flag", "sector", "mcap_rank_in_sector",
-                       "market_cap_cr", "price", "low_52w_calc", "pct_from_low",
-                       "high_52w_calc", "cap_tag", "hierarchy"],
-                 sort_col="market_cap_cr", height=420)
-
-    # ── Stage 4: hierarchy drill-down (Sector › Industry › Basic-industry) ────
-    st.subheader("④ Hierarchy — Sector › Industry › Basic-industry")
-    sector_pick = st.selectbox("Pick a sector to expand its industry hierarchy",
-                               sorted(d["sector"].dropna().unique()))
-    sub = d[d["sector"] == sector_pick]
-    st.caption(f"{len(sub):,} stocks across {sub['industry'].nunique()} industries in "
-               f"**{sector_pick}**.")
-    for ind, ind_df in sub.groupby("industry"):
-        near = int(ind_df["near_low"].sum())
-        with st.expander(f"{sector_pick} › {ind}  ·  {len(ind_df)} stocks"
-                         + (f"  ·  🔻 {near} near low" if near else "")):
-            st.dataframe(
-                ind_df.sort_values("market_cap_cr", ascending=False)[
-                    ["symbol", "near_low_flag", "market_cap_cr", "price",
-                     "low_52w_calc", "pct_from_low", "basic_industry"]],
-                hide_index=True, width="stretch")
+    for sector in sec_order:
+        sec_df = d[d["sector"] == sector]
+        st.header(sector)
+        ind_order = (sec_df.groupby("industry")["market_cap_cr"].sum()
+                     .sort_values(ascending=False).index.tolist())
+        for ind in ind_order:
+            ind_df = sec_df[sec_df["industry"] == ind]
+            near = int(ind_df["near_low"].sum())
+            st.markdown(f"**{ind}**" + (f"  ·  🟢 {near} near 52w low" if near else ""))
+            _render_top5(ind_df)
 
 
 # ------------------------------------------------------------ Data refresh

@@ -38,13 +38,11 @@ The included data snapshot is committed so the dashboard has data on first deplo
 
 ## Dashboard views (sidebar radio)
 - **📊 Screener** — the staged momentum/volume funnel (unchanged behaviour).
-- **🏢 Sector analysis** — universe → sector rollup → top-5 leaders per sector (🔻-tagged when
-  near their 52-week low) → Sector › Industry › Basic-industry hierarchy drill-down.
+- **🏢 Sector analysis** — grouped **Sector → Industry → top-5 by market cap**, each near-52w-low
+  stock carrying a green tag. Nothing else on the page (leaders map).
 - **🔄 Data refresh** — trigger the producer and see coverage counts (below).
-- Tables use **AgGrid**: every column header has an inline **type-to-filter** box, plus a
-  multiselect bar to pick sector/cap-tier/industry from a list. (The Excel *checkbox* set-filter
-  is AG Grid **Enterprise/paid** — not used; type-to-filter + multiselect give the same power for
-  free.) Requires `streamlit-aggrid` in `requirements.txt`.
+- Tables are native `st.dataframe` (click a row to open a stock's detail page) with a
+  **multiselect filter bar** (sector / cap-tier / industry) above each one.
 
 ## How refresh works
 - **Automatic:** the GitHub Actions cron (18:00 IST, Mon–Fri) pulls fresh data, commits it,
