@@ -403,19 +403,31 @@ _NEARLOW_STYLE = ("background-color:#1a7f37;color:white;font-weight:600;"
                   "text-align:center;border-radius:12px")
 
 
-def _render_top5(ind_df):
-    """The top-5-by-market-cap table for one industry, with a green 'Near 52w low' pill."""
-    t = ind_df.sort_values("market_cap_cr", ascending=False).head(5).copy()
+def _render_top5(ind_df, key):
+    """The top-5-by-market-cap table for one industry: rank serial, 52w high/low, a green
+    'Near 52w low' pill, and row-click → the stock's detail page."""
+    t = ind_df.sort_values("market_cap_cr", ascending=False).head(5).reset_index(drop=True)
+    symbols = t["symbol"].tolist()          # display order -> for click mapping
+    t["Rank"] = range(1, len(t) + 1)
     t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
-    show = (t[["symbol", "market_cap_cr", "price", "low_52w_calc", "pct_from_low", "Alert"]]
+    show = (t[["Rank", "symbol", "market_cap_cr", "price", "low_52w_calc",
+               "high_52w_calc", "pct_from_low", "Alert"]]
             .rename(columns={"symbol": "Symbol", "market_cap_cr": "Mkt Cap (Cr)",
                              "price": "Price", "low_52w_calc": "52w low",
-                             "pct_from_low": "% above low"}))
+                             "high_52w_calc": "52w high", "pct_from_low": "% above low"}))
     sty = (show.style
-           .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}",
-                    "52w low": "{:,.2f}", "% above low": "{:+.2f}%"}, na_rep="—")
+           .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}", "52w low": "{:,.2f}",
+                    "52w high": "{:,.2f}", "% above low": "{:+.2f}%"}, na_rep="—")
            .map(lambda v: _NEARLOW_STYLE if v == "Near 52w low" else "", subset=["Alert"]))
-    st.dataframe(sty, hide_index=True, width="stretch")
+    ev = st.dataframe(sty, hide_index=True, width="stretch",
+                      on_select="rerun", selection_mode="single-row",
+                      key=f"{key}_{st.session_state.nonce}")
+    try:
+        rows = ev.selection.rows
+    except Exception:
+        rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
+    if rows:
+        open_detail(symbols[rows[0]])
 
 
 def page_sector():
@@ -443,8 +455,9 @@ def page_sector():
     sec_order = (d[d["sector"].isin(sectors)].groupby("sector")["market_cap_cr"].sum()
                  .sort_values(ascending=False).index.tolist())
     st.caption(f"{len(sec_order)} sectors · top-5 market-cap stocks per industry. "
-               "🟢 green tag = trading near its 52-week low.")
+               "🟢 green tag = trading near its 52-week low · click any row to open its page.")
 
+    tbl = 0
     for sector in sec_order:
         sec_df = d[d["sector"] == sector]
         st.header(sector)
@@ -454,7 +467,8 @@ def page_sector():
             ind_df = sec_df[sec_df["industry"] == ind]
             near = int(ind_df["near_low"].sum())
             st.markdown(f"**{ind}**" + (f"  ·  🟢 {near} near 52w low" if near else ""))
-            _render_top5(ind_df)
+            _render_top5(ind_df, key=f"sec5_{tbl}")
+            tbl += 1
 
 
 # ------------------------------------------------------------ Data refresh
