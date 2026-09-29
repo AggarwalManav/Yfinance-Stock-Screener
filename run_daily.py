@@ -20,11 +20,12 @@ from datetime import datetime, timezone
 import pandas as pd
 
 import config
-from pipeline import fetch, build
+from pipeline import fetch, build, universe
 
 
-def _write_report(df, universe_syms, mode, duration_s):
-    """Persist a small JSON tally of this run for the dashboard's Data-refresh tab."""
+def _write_report(df, universe_syms, mode, duration_s, extra=None):
+    """Persist a small JSON tally of this run for the dashboard's Data-refresh tab.
+    `extra` carries mode-specific counts + a human-readable `summary` sentence."""
     present = set(df["symbol"]) if not df.empty else set()
     missing = sorted(set(universe_syms) - present)
     mc = pd.to_numeric(df.get("market_cap_cr"), errors="coerce") if not df.empty else pd.Series(dtype=float)
@@ -43,7 +44,10 @@ def _write_report(df, universe_syms, mode, duration_s):
         "cap_tiers": (df["cap_tag"].value_counts().to_dict() if "cap_tag" in df.columns else {}),
         "missing_symbols": missing,
     }
+    if extra:
+        report.update(extra)
     config.RUN_REPORT.write_text(json.dumps(report, indent=2))
+    print(f"[report] {report.get('summary', '')}".rstrip(), flush=True)
     print(f"[report] {report['history_retrieved']}/{report['universe']} symbols · "
           f"mcap {report['market_cap_present']} · sector {report['sector_present']} · "
           f"{report['history_missing']} missing -> {config.RUN_REPORT.name}", flush=True)
@@ -57,6 +61,11 @@ def _universe(limit=None):
 
 def main(mode="daily", limit=None):
     t0 = time.time()
+    uni_info = None
+    if mode == "daily":
+        # keep the universe current (IPOs in / delistings out) before pulling — best-effort.
+        uni_info = universe.refresh_universe()
+        print(f"[universe] {uni_info['note']}", flush=True)
     syms = _universe(limit)
     print(f"=== run_daily [{mode}]: {len(syms)} universe symbols ===", flush=True)
 
@@ -70,6 +79,8 @@ def main(mode="daily", limit=None):
         print(f"[recover] {len(missing)} symbols missing from last snapshot", flush=True)
         if not missing:
             df = existing
+            extra = {"added_type": "OHLCV", "recovered": 0, "missing_before": 0,
+                     "summary": "Retry-missing: 0 symbols were missing — nothing to add."}
         else:
             hist_new = fetch.history(missing)
             print(f"[recover] recovered OHLCV for {len(hist_new)}/{len(missing)} of the missing")
@@ -77,14 +88,36 @@ def main(mode="daily", limit=None):
             df = build.build_recovered(existing, hist_new, fund)
             df.to_parquet(config.SNAPSHOT, index=False)
             print(f"[recover] snapshot now {len(df)} rows", flush=True)
+            extra = {"added_type": "OHLCV", "recovered": len(hist_new),
+                     "missing_before": len(missing),
+                     "summary": (f"Retry-missing: added OHLCV for {len(hist_new)} of "
+                                 f"{len(missing)} missing symbols; snapshot now {len(df)} rows.")}
     else:
         # daily (OHLCV + cached fundamentals) or fundamentals (force full fundamentals re-pull)
         hist = fetch.history(syms)
         print(f"[hist] got OHLCV for {len(hist)}/{len(syms)} symbols")
         fund = fetch.fundamentals(list(hist.keys()), ttl_days=0 if mode == "fundamentals" else None)
         df = build.build_and_save(hist, fund)
+        mc_n = int(pd.to_numeric(df.get("market_cap_cr"), errors="coerce").notna().sum())
+        sec_n = int((df["sector"] != "Unknown").sum())
+        if mode == "fundamentals":
+            extra = {"added_type": "fundamentals", "refetched": len(fund),
+                     "summary": (f"Fundamentals: re-pulled for {len(fund)} symbols "
+                                 f"(market cap {mc_n}, sector {sec_n}).")}
+        else:
+            s = (f"Daily: OHLCV for {len(hist)}/{len(syms)} · market cap {mc_n} · "
+                 f"sector {sec_n} · full 52w-history {int(df['full_history'].sum())}.")
+            extra = {"added_type": "OHLCV"}
+            if uni_info and uni_info.get("written"):
+                extra["universe"] = {"total": uni_info["total"],
+                                     "n_added": len(uni_info["added"]),
+                                     "n_removed": len(uni_info["removed"]),
+                                     "added": uni_info["added"][:50]}
+                s += (f" Universe refreshed: +{len(uni_info['added'])} new / "
+                      f"-{len(uni_info['removed'])} delisted (now {uni_info['total']}).")
+            extra["summary"] = s
 
-    _write_report(df, syms, mode, time.time() - t0)
+    _write_report(df, syms, mode, time.time() - t0, extra)
     print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
 
 

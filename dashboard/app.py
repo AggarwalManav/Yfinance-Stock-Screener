@@ -495,10 +495,52 @@ def _report_summary(rep):
             st.write(", ".join(miss[:400]) + (" …" if len(miss) > 400 else ""))
 
 
+def _push_log(key, line):
+    st.session_state.setdefault(key, [])
+    ts = pd.Timestamp.now(tz="Asia/Kolkata").strftime("%H:%M:%S")
+    st.session_state[key].append(f"[{ts} IST] {line}")
+
+
+def _notif_box(key, label):
+    """A per-section message box that fills on button presses (and with each finished run's
+    result), plus a Clear button."""
+    log = st.session_state.get(key, [])
+    st.text_area(label, value=("\n".join(log) if log else "(no messages yet — press a button)"),
+                 height=130, disabled=True, key=f"ta_{key}")
+    if st.button("Clear messages", key=f"clr_{key}"):
+        st.session_state[key] = []
+        st.rerun()
+
+
+def _log_completed_run(rep):
+    """When a finished run's report first becomes visible, drop its result summary into the
+    matching section's box (once per report, keyed by timestamp)."""
+    if not rep or not rep.get("summary"):
+        return
+    ts = rep.get("generated_at_utc")
+    if st.session_state.get("last_report_ts") == ts:
+        return
+    st.session_state["last_report_ts"] = ts
+    target = "log_fund" if rep.get("mode") == "fundamentals" else "log_price"
+    _push_log(target, "✅ Result — " + rep["summary"])
+
+
 def page_refresh():
     st.title("Data refresh")
     repo, token, pw = _gh_cfg()
     rep = load_report()
+
+    with st.expander("ℹ️ What does each button pull? (OHLCV vs fundamentals)"):
+        st.markdown(
+            "- **Refresh price data / Retry missing → OHLCV only** — daily open/high/low/close/"
+            "volume, and everything derived from it (momentum, 52-week high/low). These buttons "
+            "**reuse the cached fundamentals** (they re-pull only entries older than 7 days).\n"
+            "- **Refresh price data** also **refreshes the stock universe** first (Angel One + "
+            "Upstox public lists), so newly-listed IPOs get added and delistings removed.\n"
+            "- **Refresh fundamentals → market cap · shares · sector · industry.** These come from "
+            "a separate, slow per-stock call (Yahoo `.info`), cached ~weekly. So **market cap and "
+            "sector are *fundamentals* data**, not part of the price pull — refresh them here when "
+            "they look stale.")
 
     if not token:
         st.info("🔄 Data auto-refreshes every weekday at **18:00 IST** via GitHub Actions "
@@ -536,9 +578,14 @@ def page_refresh():
     if top[1].button("↻ Check status", width="stretch"):
         st.rerun()
 
-    if "refresh_msg" in st.session_state:
-        lvl, msg = st.session_state.pop("refresh_msg")
-        {"success": st.success, "error": st.error}[lvl](msg)
+    _log_completed_run(rep)   # drop each finished run's result into the right box, once
+
+    def _fire(mode, label):
+        ok, m = _trigger_github_refresh(repo, token, mode)
+        tgt = "log_fund" if mode == "fundamentals" else "log_price"
+        _push_log(tgt, (f"▶️ Triggered {label}. " + m + " Results appear here when the run "
+                        "finishes (~a few min).") if ok else f"❌ {label} failed. {m}")
+        st.rerun()
 
     st.divider()
     # ── Price data ────────────────────────────────────────────────────────────
@@ -548,23 +595,17 @@ def page_refresh():
     if b1.button("🔄 Refresh price data", width="stretch", disabled=daily_disabled,
                  help="Pull today's OHLCV for the whole universe (fundamentals reused from "
                       "cache). Runs on GitHub Actions; the dashboard auto-updates in ~a few min."):
-        ok, m = _trigger_github_refresh(repo, token, "daily")
-        st.session_state["refresh_msg"] = ("success" if ok else "error",
-                                           ("✅ " if ok else "❌ ") + m)
-        st.rerun()
+        _fire("daily", "Refresh price data")
     if ran_today and not in_progress:
         b1.caption("Already refreshed today — use ↻ later or Retry missing.")
     elif in_progress:
         b1.caption("A run is in progress.")
-
     if b2.button("♻️ Retry missing records", width="stretch",
                  disabled=(not unlocked) or in_progress,
                  help="Re-pull ONLY the symbols missing from the last snapshot and splice "
-                      "them in. Use when the report above shows missing symbols."):
-        ok, m = _trigger_github_refresh(repo, token, "recover")
-        st.session_state["refresh_msg"] = ("success" if ok else "error",
-                                           ("✅ " if ok else "❌ ") + m)
-        st.rerun()
+                      "them in. Use when the report below shows missing symbols."):
+        _fire("recover", "Retry missing records")
+    _notif_box("log_price", "Price-data messages")
 
     st.divider()
     # ── Fundamentals ───────────────────────────────────────────────────────────
@@ -572,10 +613,8 @@ def page_refresh():
     st.caption("Slow-changing; cached ~weekly. Only run this when you want to force a full "
                "re-pull — it re-fetches every symbol's fundamentals (~15–20 min).")
     if st.button("🧮 Refresh fundamentals now", disabled=(not unlocked) or in_progress):
-        ok, m = _trigger_github_refresh(repo, token, "fundamentals")
-        st.session_state["refresh_msg"] = ("success" if ok else "error",
-                                           ("✅ " if ok else "❌ ") + m)
-        st.rerun()
+        _fire("fundamentals", "Refresh fundamentals")
+    _notif_box("log_fund", "Fundamentals messages")
 
     st.divider()
     st.subheader("Last run — coverage")
