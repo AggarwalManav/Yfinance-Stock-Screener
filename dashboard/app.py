@@ -42,45 +42,41 @@ def load():
     return pd.read_parquet(config.SNAPSHOT) if config.SNAPSHOT.exists() else None
 
 
-# --------------------------------------------------------- refresh controls
-_LOCK = config.DATA / ".refresh.lock"
-_LOCK_STALE_SEC = 45 * 60          # a run never legitimately runs this long
+# --------------------------------------------------------- GitHub-triggered refresh
+# The producer runs on GitHub Actions (Yahoo is reachable from any IP — no Mac, no
+# India-IP dependency). This button fires that workflow via the GitHub API; Actions pulls
+# fresh data, commits it, and Streamlit auto-redeploys. Requires a fine-grained PAT with
+# actions:write in st.secrets["gh_token"]; without it the button is hidden (pure read-only).
+_GH_API = "https://api.github.com"
 
 
-def _pipeline_available():
-    """The daily pull only runs where its deps + India-IP access live (the host Mac).
-    On the read-only cloud deployment jugaad_data isn't installed, so refresh is hidden."""
+def _gh_cfg():
+    """Read GitHub settings from st.secrets: (repo, token, password). No secrets file ->
+    the refresh button is hidden and the app stays a clean read-only viewer. Accessing
+    st.secrets raises when no secrets.toml exists, so the .get calls live inside try."""
+    default_repo = "AggarwalManav/Yfinance-Stock-Screener"
     try:
-        import jugaad_data  # noqa: F401
-        return True
+        return (st.secrets.get("gh_repo", default_repo),
+                st.secrets.get("gh_token"), st.secrets.get("refresh_password"))
     except Exception:
-        return False
+        return default_repo, None, None
 
 
-def _lock_active():
-    if not _LOCK.exists():
-        return False
-    if time.time() - _LOCK.stat().st_mtime > _LOCK_STALE_SEC:
-        _LOCK.unlink(missing_ok=True)   # stale lock from a crashed run -> clear it
-        return False
-    return True
-
-
-def _push_to_cloud():
-    """After a successful local refresh, push the ~1 MB data files so the shared
-    Streamlit Cloud dashboard redeploys. Returns a short status string; never raises."""
-    script = config.ROOT / "deploy" / "push_data.sh"
-    if not script.exists():
-        return ""
+def _trigger_github_refresh(repo, token, workflow="daily.yml", ref="main"):
+    """POST a workflow_dispatch to run the producer on GitHub Actions. Never raises;
+    returns (ok, message)."""
+    import requests
+    url = f"{_GH_API}/repos/{repo}/actions/workflows/{workflow}/dispatches"
+    headers = {"Authorization": f"Bearer {token}",
+               "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28"}
     try:
-        p = subprocess.run(["bash", str(script)], cwd=str(config.ROOT),
-                           capture_output=True, text=True, timeout=180)
-    except Exception:
-        return "⚠️ Couldn't push to the cloud (viewers update on the next successful push)."
-    if p.returncode != 0:
-        return "⚠️ Refreshed here, but the push to the cloud failed — check GitHub sign-in."
-    return ("Pushed to the shared cloud dashboard." if "pushed fresh data" in p.stdout
-            else "No new data to push.")
+        r = requests.post(url, json={"ref": ref}, headers=headers, timeout=15)
+    except Exception as e:
+        return False, f"Couldn't reach GitHub: {e}"
+    if r.status_code == 204:
+        return True, "Refresh started on GitHub Actions."
+    return False, f"GitHub returned {r.status_code}: {r.text[:200]}"
 
 
 def _freshness_banner(asof):
@@ -98,8 +94,8 @@ def _freshness_banner(asof):
         st.success(f"✅ Data as of **{d.date()}** — up to date.")
     else:
         st.warning(f"⚠️ Data as of **{d.date()}** — about {bdays} trading days old. "
-                   "The daily update may not have run yet. On the shared dashboard it "
-                   "refreshes automatically after the host's next daily run.")
+                   "The daily GitHub Actions run (18:00 IST) may not have run yet, or "
+                   "use the refresh button below.")
 
 
 def _render_refresh_result():
@@ -113,44 +109,6 @@ def _render_refresh_result():
         with st.expander("Run log" if level == "success"
                          else "Technical details (copy this to Claude if it keeps failing)"):
             st.code(log)
-
-
-def run_refresh(scrape, label):
-    """Run run_daily.py as a subprocess, push fresh data to the cloud, then reload.
-    Blocks with a spinner (~2 min). A lock file stops two people starting overlapping
-    runs. The outcome is stashed in session_state and shown after the reload rerun."""
-    if _lock_active():
-        st.session_state["refresh_result"] = ("warning",
-            "A refresh is already running (maybe started elsewhere). Give it a couple "
-            "of minutes, then reload the page.", "")
-        return
-    _LOCK.write_text(str(time.time()))
-    cmd = [sys.executable, "run_daily.py"] + (["--scrape"] if scrape else [])
-    proc = None
-    try:
-        with st.spinner(f"{label} — running… (~2 min; a full scrape can take longer)"):
-            proc = subprocess.run(cmd, cwd=str(config.ROOT), capture_output=True,
-                                  text=True, timeout=_LOCK_STALE_SEC)
-    except Exception as e:
-        st.session_state["refresh_result"] = ("error",
-            f"Couldn't complete {label}: {e}. Data is unchanged — the dashboard still "
-            "shows the last good snapshot.", "")
-        return
-    finally:
-        _LOCK.unlink(missing_ok=True)
-
-    load.clear()
-    if proc.returncode == 0:
-        pushed = _push_to_cloud()
-        st.session_state["refresh_result"] = ("success",
-            f"✅ {label} complete — data reloaded. {pushed}",
-            proc.stdout[-6000:] or "(no output)")
-    else:
-        st.session_state["refresh_result"] = ("error",
-            f"❌ {label} failed (exit {proc.returncode}). The dashboard still shows the "
-            "last good snapshot, so nothing is broken.",
-            (proc.stdout[-3000:] + "\n--- errors ---\n" + proc.stderr[-3000:]).strip())
-    st.rerun()
 
 
 df = load()
@@ -385,24 +343,28 @@ with st.sidebar:
 
     st.divider()
     st.subheader("Data refresh")
-    if not _pipeline_available():
-        st.caption("🔒 Read-only view. Refresh runs on the host machine — the NSE data "
-                   "source is reachable only from an Indian connection.")
+    _repo, _token, _pw = _gh_cfg()
+    if not _token:
+        st.caption("🔄 Auto-refreshes daily at 18:00 IST via GitHub Actions. "
+                   "A manual button appears here when a GitHub token is configured "
+                   "(see DEPLOY.md).")
     else:
-        locked = _lock_active()
-        c1, c2 = st.columns(2)
-        daily_clicked = c1.button("🔄 Daily refresh", width="stretch", disabled=locked,
-                                  help="Latest trading day + rebuild the snapshot. ~2 min.")
-        scrape_clicked = c2.button("🔁 Market re-scrape", width="stretch", disabled=locked,
-                                   help="Force a fresh sector/shares scrape (slower). "
-                                        "Also runs automatically when corporate-action "
-                                        "events — IPOs, splits, bonuses — are detected.")
-        st.caption(f"Data as of **{asof}**." + ("  ·  a refresh is running…" if locked else ""))
-        if daily_clicked:
-            run_refresh(scrape=False, label="Daily refresh")
-        if scrape_clicked:
-            run_refresh(scrape=True, label="Market re-scrape")
+        ok_to_run = True
+        if _pw:                       # optional gate so a public URL can't be spammed
+            entered = st.text_input("Refresh password", type="password")
+            ok_to_run = (entered == _pw)
+        if st.button("🔄 Refresh data now", width="stretch", disabled=not ok_to_run,
+                     help="Triggers the GitHub Actions producer: pulls fresh Yahoo data, "
+                          "commits it, and the dashboard auto-updates in ~a few minutes. "
+                          "Runs entirely on GitHub — no local machine needed."):
+            ok, msg = _trigger_github_refresh(_repo, _token)
+            st.session_state["refresh_result"] = (
+                ("success", f"✅ {msg} New data appears here in a few minutes (the app "
+                            "redeploys automatically once Actions commits it).", "")
+                if ok else
+                ("error", f"❌ Couldn't start the refresh. {msg}", ""))
         _render_refresh_result()
+        st.caption(f"Data as of **{asof}**.")
 
 stages = run_pipeline(df, min_up, lookback, vol_mult, mcap_min, low_pct)
 counts = [len(s) for _, s in stages]

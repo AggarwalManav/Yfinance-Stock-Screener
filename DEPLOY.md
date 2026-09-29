@@ -37,10 +37,30 @@ The included data snapshot is committed so the dashboard has data on first deplo
 - Auto-redeploys on every producer push, so viewers always see the latest snapshot.
 
 ## How refresh works
-- **No button needed / possible on the cloud.** `_pipeline_available()` returns False there
-  (no `jugaad_data`), so refresh controls stay hidden — viewers can't trigger runs.
-- Data freshness is entirely the GitHub Actions cron's job. The dashboard shows a green/amber
-  **freshness banner** so viewers know if the last daily run succeeded.
+- **Automatic:** the GitHub Actions cron (18:00 IST, Mon–Fri) pulls fresh data, commits it,
+  and Streamlit auto-redeploys. No machine of yours is involved.
+- **Manual, from GitHub (zero setup):** Actions tab → **daily-producer** → **Run workflow**.
+- **Manual, from inside the dashboard (optional):** a **🔄 Refresh data now** button that
+  fires the same Actions workflow via the GitHub API — runs entirely on GitHub, no local
+  machine. It only appears when a token is configured (below); otherwise the app is a clean
+  read-only viewer.
+- The dashboard always shows a green/amber **freshness banner** so viewers know the vintage.
+
+### Enable the in-dashboard refresh button
+1. **Create a fine-grained PAT** — github.com → Settings → Developer settings → Fine-grained
+   tokens → *Generate new token*. Repo access: **only** `Yfinance-Stock-Screener`.
+   Permissions: **Actions → Read and write** (nothing else). Copy the token.
+2. **Add it to Streamlit secrets** — in the Streamlit Cloud app: *Settings → Secrets* → paste:
+   ```toml
+   gh_token = "github_pat_..."
+   # optional — gate the button so a public URL can't be spammed:
+   refresh_password = "choose-something"
+   # optional — only if you rename/fork the repo:
+   # gh_repo = "AggarwalManav/Yfinance-Stock-Screener"
+   ```
+3. Save → the app reloads with the **🔄 Refresh data now** button (and a password field if set).
+- The token lives only in Streamlit secrets (never in git — `.streamlit/secrets.toml` is
+  gitignored). Scope is Actions-only, so even if leaked it can't push code or read other repos.
 
 ## Local dev
 ```bash
