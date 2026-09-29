@@ -16,6 +16,7 @@ FUND_CACHE = DATA / "fundamentals_cache.parquet"   # slow-changing .info fields,
 SNAPSHOT = DATA / "daily_snapshot.parquet"    # the dashboard contract output
 CORP_ACTIONS = DATA / "corp_actions.parquet"  # corporate-action ledger (optional; not yet produced)
 EVENTS_REPORT = DATA / "events_report.csv"    # this-run events (optional; not yet produced)
+RUN_REPORT = DATA / "run_report.json"         # last producer run: counts + missing symbols (committed)
 
 # --- tunables ---
 HISTORY_PERIOD = "1y"          # yfinance history window (52-week metrics + momentum)

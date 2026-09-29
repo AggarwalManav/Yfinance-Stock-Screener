@@ -47,7 +47,10 @@ def _per_symbol(sym, h):
     }
 
 
-def build(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
+def _per_symbol_frame(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
+    """Row-independent fields: per-symbol price/volume/52w + market cap + taxonomy.
+    No cross-sectional stats here, so this can be built for a subset and later merged
+    with prior rows before ranks are recomputed (used by the retry-missing path)."""
     base = pd.DataFrame([_per_symbol(s, h) for s, h in hist.items() if len(h)])
     if base.empty:
         return base
@@ -69,7 +72,12 @@ def build(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
     df["basic_industry"] = df["industry"]
     df["macro"] = df["sector"]
     df["sector_code"] = df["sector"].map(_slug)
+    return df
 
+
+def _cross_section(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute the cross-sectional fields (ranks, cap tier, sector leader/peers, alerts)
+    over the WHOLE frame. Idempotent — safe to recompute after rows are added/replaced."""
     # --- overall market-cap rank + SEBI-style cap tier ---
     df = df.sort_values("market_cap_cr", ascending=False, na_position="last").reset_index(drop=True)
     df["mcap_rank_overall"] = df["market_cap_cr"].rank(ascending=False, method="first").astype("Int64")
@@ -97,6 +105,24 @@ def build(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
     df["event_flag"] = np.where(df["full_history"], "", "INSUFFICIENT_HISTORY")
 
     return df
+
+
+def build(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
+    base = _per_symbol_frame(hist, fund)
+    return base if base.empty else _cross_section(base)
+
+
+def build_recovered(existing: pd.DataFrame, hist_new: dict, fund: pd.DataFrame) -> pd.DataFrame:
+    """Retry-missing path: build rows for the newly-recovered symbols, splice them into
+    the existing snapshot (replacing any same-symbol rows), and recompute cross-sectional
+    ranks over the combined set so ranks/leaders stay correct. If nothing was recovered,
+    return the existing snapshot unchanged."""
+    new_rows = _per_symbol_frame(hist_new, fund)
+    if new_rows.empty:
+        return existing
+    keep = existing[~existing["symbol"].isin(new_rows["symbol"])]
+    combined = pd.concat([keep, new_rows], ignore_index=True)
+    return _cross_section(combined)
 
 
 def build_and_save(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:

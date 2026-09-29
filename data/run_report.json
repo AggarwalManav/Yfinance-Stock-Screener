@@ -1,0 +1,19 @@
+{
+  "mode": "daily",
+  "generated_at_utc": "2026-09-29T15:49:12+00:00",
+  "duration_min": 0.0,
+  "asof": "2026-09-29",
+  "universe": 2564,
+  "rows": 2564,
+  "history_retrieved": 2564,
+  "history_missing": 0,
+  "market_cap_present": 2442,
+  "sector_present": 2563,
+  "full_history": 2167,
+  "cap_tiers": {
+    "small": 2314,
+    "mid": 150,
+    "large": 100
+  },
+  "missing_symbols": []
+}

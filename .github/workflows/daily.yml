@@ -7,7 +7,13 @@ name: daily-producer
 on:
   schedule:
     - cron: "30 12 * * 1-5"   # 12:30 UTC = 18:00 IST, Mon-Fri (after NSE close + EOD settle)
-  workflow_dispatch: {}        # manual "Run workflow" button
+  workflow_dispatch:           # manual trigger (Run workflow button + the dashboard's Refresh tab)
+    inputs:
+      mode:
+        description: "daily = OHLCV pull · recover = retry missing · fundamentals = force fundamentals re-pull"
+        type: choice
+        default: daily
+        options: [daily, recover, fundamentals]
 
 permissions:
   contents: write              # allow the job to commit the snapshot back
@@ -31,14 +37,16 @@ jobs:
       - name: Install deps
         run: pip install -r requirements.txt
 
-      - name: Run producer (full universe)
-        run: python run_daily.py
+      - name: Run producer
+        env:
+          MODE: ${{ github.event.inputs.mode || 'daily' }}   # via env (constrained choice) — never interpolated into the shell body
+        run: python run_daily.py --mode "${MODE:-daily}"
 
       - name: Commit snapshot if changed
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/daily_snapshot.parquet data/fundamentals_cache.parquet
+          git add data/daily_snapshot.parquet data/fundamentals_cache.parquet data/run_report.json
           if git diff --cached --quiet; then
             echo "No data change - nothing to commit."
           else
