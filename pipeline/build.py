@@ -1,0 +1,106 @@
+"""Build the daily_snapshot.parquet the dashboard expects, from Yahoo history +
+fundamentals. Reproduces the column contract of the original NSE-Screener snapshot so
+that dashboard runs unchanged — but every number here comes from yfinance.
+"""
+import re
+
+import numpy as np
+import pandas as pd
+
+import config
+
+
+def _slug(s):
+    return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-") if s else "unknown"
+
+
+def _per_symbol(sym, h):
+    """Derive the price/volume/momentum/52w fields for one symbol's OHLCV frame."""
+    closes = h["close"].to_numpy(dtype="float64")
+    vols = h["volume"].to_numpy(dtype="float64")
+    n = len(closes)
+
+    tail6 = closes[-6:]
+    rets5 = [round((tail6[i] / tail6[i - 1] - 1) * 100, 2)
+             for i in range(1, len(tail6)) if tail6[i - 1]]
+    wk_vol = float(vols[-5:].sum()) if n else 0.0
+    mo_vol = float(vols[-21:].sum()) if n else 0.0
+
+    return {
+        "symbol": sym,
+        "asof": h.index[-1].date().isoformat(),
+        "price": round(float(closes[-1]), 2),
+        "daily_volume": int(vols[-1]) if n else 0,
+        "weekly_volume": int(wk_vol),
+        "weekly_avg_volume": int(round(wk_vol / 5)),
+        "monthly_volume": int(mo_vol),
+        "weekly_avg": round(float(closes[-5:].mean()), 2) if n else None,
+        "monthly_avg": round(float(closes[-21:].mean()), 2) if n else None,
+        "last5_prices": [round(float(x), 2) for x in closes[-5:]],
+        "daily_ret_5": rets5,
+        "up_days_5": int(sum(1 for r in rets5 if r > 0)),
+        "days_compared": len(rets5),
+        "high_52w_calc": round(float(h["high"].max()), 2),
+        "low_52w_calc": round(float(h["low"].min()), 2),
+        "history_days": n,
+        "full_history": bool(n >= config.MIN_FULL_HISTORY_DAYS),
+    }
+
+
+def build(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
+    base = pd.DataFrame([_per_symbol(s, h) for s, h in hist.items() if len(h)])
+    if base.empty:
+        return base
+
+    df = base.merge(fund, on="symbol", how="left")
+
+    # --- market cap: prefer Yahoo's marketCap, else price * shares ---
+    mc_live = pd.to_numeric(df["market_cap_raw"], errors="coerce") / 1e7   # ₹ -> ₹ Cr
+    shares = pd.to_numeric(df["shares_out"], errors="coerce")
+    mc_calc = df["price"] * shares / 1e7
+    df["market_cap_cr"] = mc_live.where(mc_live.notna(), mc_calc).round(2)
+    df["market_cap_cr_live"] = mc_calc.round(2)
+    df["shares_used"] = shares
+    df["shares_source"] = np.where(shares.notna(), "yahoo", None)
+
+    # --- taxonomy from Yahoo (no NSE hierarchy available; synthesize compatibly) ---
+    df["sector"] = df["sector"].fillna("Unknown")
+    df["industry"] = df["industry"].fillna("Unknown")
+    df["basic_industry"] = df["industry"]
+    df["macro"] = df["sector"]
+    df["sector_code"] = df["sector"].map(_slug)
+
+    # --- overall market-cap rank + SEBI-style cap tier ---
+    df = df.sort_values("market_cap_cr", ascending=False, na_position="last").reset_index(drop=True)
+    df["mcap_rank_overall"] = df["market_cap_cr"].rank(ascending=False, method="first").astype("Int64")
+    rank = df["mcap_rank_overall"]
+    df["cap_tag"] = np.select(
+        [(rank <= config.LARGE_CAP_MAX_RANK).fillna(False).to_numpy(dtype=bool),
+         (rank <= config.MID_CAP_MAX_RANK).fillna(False).to_numpy(dtype=bool)],
+        ["large", "mid"], default="small")
+
+    # --- within-sector rank, leader, peers ---
+    df["mcap_rank_in_sector"] = (df.groupby("sector_code")["market_cap_cr"]
+                                 .rank(ascending=False, method="first").astype("Int64"))
+    leader = (df.sort_values("market_cap_cr", ascending=False)
+              .groupby("sector_code")["symbol"].first())
+    df["sector_leader"] = df["sector_code"].map(leader)
+    peers = (df.sort_values("market_cap_cr", ascending=False)
+             .groupby("sector_code")["symbol"]
+             .apply(lambda s: list(s.head(config.PEERS_TOP_N))))
+    df["sector_peers_top"] = df["sector_code"].map(peers)
+    df["peer_group_level"] = "sector"
+    df["peer_note"] = ""
+
+    # --- alerts / event flags ---
+    df["alert_tags"] = df["full_history"].map(lambda ok: [] if ok else ["INSUFFICIENT_HISTORY"])
+    df["event_flag"] = np.where(df["full_history"], "", "INSUFFICIENT_HISTORY")
+
+    return df
+
+
+def build_and_save(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
+    df = build(hist, fund)
+    df.to_parquet(config.SNAPSHOT, index=False)
+    print(f"[build] wrote {len(df)} rows x {len(df.columns)} cols -> {config.SNAPSHOT}")
+    return df
