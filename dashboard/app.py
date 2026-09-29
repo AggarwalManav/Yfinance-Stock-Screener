@@ -12,7 +12,7 @@ A staged momentum/volume SCREENING PIPELINE you can visualise stage by stage:
 
 Each stage narrows the previous stage's survivors (a funnel), and each has its own
 tab so every step is visible. Click any row in any table to open that stock's full
-detail page. A separate tab shows the corporate-actions / events ledger.
+detail page. Prices are split/bonus adjusted (auto_adjust), so no separate events ledger.
 """
 import subprocess
 import sys
@@ -40,11 +40,6 @@ def _tags_str(tags):
 @st.cache_data(ttl=300)
 def load():
     return pd.read_parquet(config.SNAPSHOT) if config.SNAPSHOT.exists() else None
-
-
-@st.cache_data(ttl=300)
-def load_ledger():
-    return pd.read_parquet(config.CORP_ACTIONS) if config.CORP_ACTIONS.exists() else None
 
 
 # --------------------------------------------------------- refresh controls
@@ -145,7 +140,6 @@ def run_refresh(scrape, label):
         _LOCK.unlink(missing_ok=True)
 
     load.clear()
-    load_ledger.clear()
     if proc.returncode == 0:
         pushed = _push_to_cloud()
         st.session_state["refresh_result"] = ("success",
@@ -370,9 +364,8 @@ if st.session_state.detail_symbol:
 # ============================================================ MAIN / TABS
 st.title("NSE Momentum Screener — staged pipeline")
 asof = df["asof"].max() if "asof" in df.columns else "?"
-n_flagged = int((df["event_flag"].fillna("") != "").sum()) if "event_flag" in df.columns else 0
 st.caption(f"as of {asof} · {len(df):,} equities · "
-           f"{df['sector_code'].nunique()} sector groups · {n_flagged} flagged events")
+           f"{df['sector_code'].nunique()} sector groups")
 _freshness_banner(asof)
 
 with st.sidebar:
@@ -415,7 +408,7 @@ stages = run_pipeline(df, min_up, lookback, vol_mult, mcap_min, low_pct)
 counts = [len(s) for _, s in stages]
 
 tabs = st.tabs(["🔻 Pipeline", "① Universe", "② Momentum", "③ Volume", "④ Market cap",
-                "⑤ Near 52w low", f"🔔 Events ({n_flagged})"])
+                "⑤ Near 52w low"])
 
 # ------------------------------------------------- 0: funnel overview
 with tabs[0]:
@@ -458,34 +451,3 @@ for i in range(5):
             st.caption(f"**{counts[i]:,}** passed · {prev - counts[i]:,} dropped "
                        f"at this stage · from {prev:,} entering.")
         clickable_table(sdf, key=f"stage{i}", cols=_STAGE_COLS[i])
-
-# ------------------------------------------------- 6: events ledger
-with tabs[6]:
-    st.subheader("Corporate-actions ledger")
-    st.caption("Traceable record of every detected split / bonus / dividend / rights / "
-               "IPO / delisting. Splits & bonuses are price back-adjusted only once the "
-               "ex-date price jump confirms the ratio (status `applied`).")
-    led = load_ledger()
-    if led is None or led.empty:
-        st.info("No corporate actions recorded yet.")
-    else:
-        led = led.copy()
-        led["ex_date"] = pd.to_datetime(led["ex_date"], errors="coerce").dt.date
-        types = st.multiselect("Type", sorted(led["type"].dropna().unique()),
-                               default=[t for t in ("split", "bonus", "ipo", "delisted")
-                                        if t in set(led["type"])])
-        lv = led[led["type"].isin(types)] if types else led
-        show = ["symbol", "type", "factor", "ex_date", "status", "price_confirmed",
-                "observed_ratio", "detected_on", "raw_subject", "source"]
-        show = [c for c in show if c in lv.columns]
-        st.dataframe(lv.sort_values("detected_on", ascending=False)[show],
-                     width="stretch", height=340, hide_index=True)
-        cc = led["type"].value_counts().to_dict()
-        st.write("Ledger totals: " + " · ".join(f"**{k}** {v}" for k, v in cc.items()))
-
-    st.subheader("This-run events report")
-    if config.EVENTS_REPORT.exists():
-        rep = pd.read_csv(config.EVENTS_REPORT)
-        st.dataframe(rep, width="stretch", height=260, hide_index=True)
-    else:
-        st.info("No events_report.csv yet — run `python run_daily.py`.")
