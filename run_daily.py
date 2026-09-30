@@ -109,10 +109,10 @@ def main(mode="daily", limit=None):
                  f"sector {sec_n} · full 52w-history {int(df['full_history'].sum())}.")
             extra = {"added_type": "OHLCV"}
             if uni_info and uni_info.get("written"):
-                extra["universe"] = {"total": uni_info["total"],
-                                     "n_added": len(uni_info["added"]),
-                                     "n_removed": len(uni_info["removed"]),
-                                     "added": uni_info["added"][:50]}
+                extra["universe_delta"] = {"total": uni_info["total"],
+                                           "n_added": len(uni_info["added"]),
+                                           "n_removed": len(uni_info["removed"]),
+                                           "added": uni_info["added"][:50]}
                 s += (f" Universe refreshed: +{len(uni_info['added'])} new / "
                       f"-{len(uni_info['removed'])} delisted (now {uni_info['total']}).")
             extra["summary"] = s

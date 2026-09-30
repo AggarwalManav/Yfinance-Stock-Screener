@@ -477,7 +477,8 @@ def _report_summary(rep):
         st.info("No run report yet — it appears after the first run of the new producer "
                 "commits `data/run_report.json` (trigger a refresh below).")
         return
-    u = rep.get("universe", 0) or 1
+    u = rep.get("universe", 0)
+    u = (u.get("total", 0) if isinstance(u, dict) else u) or 1   # tolerate legacy dict-typed field
     st.caption(f"Last **{rep.get('mode')}** run · generated {rep.get('generated_at_utc')} "
                f"· data as of {rep.get('asof')} · took {rep.get('duration_min')} min.")
     c = st.columns(4)
