@@ -1,6 +1,6 @@
 """Streamlit dashboard over the daily snapshot — three views (sidebar radio):
 
-  📊 Screener        the staged momentum/volume funnel (universe → near-52w-low shortlist)
+  📊 Screener        the staged momentum/volume funnel (universe → market-cap shortlist)
   🏢 Sector analysis universe → grouped by sector → top-5 leaders per sector, near-low tagged
   🔄 Data refresh    trigger the GitHub Actions producer (price / retry-missing / fundamentals)
                      and see how much of the universe came through (from data/run_report.json)
@@ -170,9 +170,6 @@ _MOMENTUM_COLS = ["symbol", "alerts", "price", "low_52w_calc", "high_52w_calc",
 _UNIVERSE_COLS = ["symbol", "alerts", "price", "cap_tag", "market_cap_cr",
                   "mcap_rank_overall", "sector", "industry", "up_days_5",
                   "daily_volume", "weekly_avg_volume", "high_52w_calc", "low_52w_calc"]
-_NEARLOW_COLS = ["symbol", "alerts", "price", "low_52w_calc", "pct_from_low",
-                 "high_52w_calc", "market_cap_cr", "up_days_5", "daily_volume",
-                 "weekly_avg_volume", "cap_tag", "sector"]
 _COL_CFG = {
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
     "total_mcap_cr": st.column_config.NumberColumn("Sector Mkt Cap (Cr)", format="%.0f"),
@@ -315,7 +312,7 @@ def render_detail(symbol):
 
 
 # ------------------------------------------------------------ pipeline (Screener)
-def run_pipeline(d, min_up, lookback, vol_mult, mcap_min, low_pct):
+def run_pipeline(d, min_up, lookback, vol_mult, mcap_min):
     s1 = d
     up = pd.to_numeric(d.get("up_days_5"), errors="coerce")
     cmp_ = pd.to_numeric(d.get("days_compared"), errors="coerce")
@@ -326,23 +323,12 @@ def run_pipeline(d, min_up, lookback, vol_mult, mcap_min, low_pct):
     s3 = s2[dv > wav * vol_mult]
 
     mc = pd.to_numeric(s3.get("market_cap_cr"), errors="coerce")
-    s4 = s3[mc > mcap_min]
-
-    low = pd.to_numeric(s4.get("low_52w_calc"), errors="coerce")
-    price = pd.to_numeric(s4.get("price"), errors="coerce")
-    band = low_pct / 100.0
-    within = low.gt(0) & price.ge(low * (1 - band)) & price.le(low * (1 + band))
-    s5 = s4[within].copy()
-    if not s5.empty:
-        s5["pct_from_low"] = ((pd.to_numeric(s5["price"], errors="coerce")
-                               / pd.to_numeric(s5["low_52w_calc"], errors="coerce")
-                               - 1) * 100).round(2)
+    s4 = s3[mc > mcap_min]   # market cap is the final filter
     return [
         ("① Universe", s1),
         (f"② Momentum · up ≥{min_up} of {lookback}", s2),
         ("③ Volume > weekly avg", s3),
         (f"④ Market cap > ₹{mcap_min:,} Cr", s4),
-        (f"⑤ Within ±{low_pct:g}% of 52-week low", s5),
     ]
 
 
@@ -359,13 +345,11 @@ def page_screener():
         min_up = st.slider("Up on ≥ N of those days", 1, lookback, min(4, lookback))
         vol_mult = st.slider("Volume vs weekly avg (×)", 0.5, 3.0, 1.0, 0.1)
         mcap_min = st.number_input("Min market cap (₹ Cr)", value=10000, step=1000, min_value=0)
-        low_pct = st.slider("Within ±% of 52-week low", 1.0, 20.0, 5.0, 0.5)
 
-    stages = run_pipeline(df, min_up, lookback, vol_mult, mcap_min, low_pct)
+    stages = run_pipeline(df, min_up, lookback, vol_mult, mcap_min)
     counts = [len(s) for _, s in stages]
 
-    tabs = st.tabs(["🔻 Pipeline", "① Universe", "② Momentum", "③ Volume", "④ Market cap",
-                    "⑤ Near 52w low"])
+    tabs = st.tabs(["🔻 Pipeline", "① Universe", "② Momentum", "③ Volume", "④ Market cap"])
     with tabs[0]:
         st.subheader("Screening funnel")
         cols = st.columns(len(stages))
@@ -379,12 +363,12 @@ def page_screener():
                      .set_index("stage"), horizontal=True, height=260)
         kept = counts[-1]
         pct = (kept / counts[0] * 100) if counts[0] else 0
-        st.success(f"**{kept:,}** of {counts[0]:,} stocks ({pct:.1f}%) pass all five stages.")
+        st.success(f"**{kept:,}** of {counts[0]:,} stocks ({pct:.1f}%) pass all four stages.")
         st.markdown("**Final shortlist**")
-        clickable_table(stages[-1][1], key="funnel_result", cols=_NEARLOW_COLS, height=340)
+        clickable_table(stages[-1][1], key="funnel_result", cols=_MOMENTUM_COLS, height=340)
 
-    stage_cols = [_UNIVERSE_COLS, _MOMENTUM_COLS, _MOMENTUM_COLS, _MOMENTUM_COLS, _NEARLOW_COLS]
-    for i in range(5):
+    stage_cols = [_UNIVERSE_COLS, _MOMENTUM_COLS, _MOMENTUM_COLS, _MOMENTUM_COLS]
+    for i in range(4):
         with tabs[i + 1]:
             label, sdf = stages[i]
             prev = counts[i - 1] if i > 0 else counts[0]
