@@ -1,19 +1,33 @@
 {
-  "mode": "recover",
-  "generated_at_utc": "2026-09-29T17:26:00+00:00",
-  "duration_min": 0.1,
-  "asof": "2026-09-29",
-  "universe": 2564,
-  "rows": 2564,
-  "history_retrieved": 2564,
+  "mode": "daily",
+  "generated_at_utc": "2026-09-30T11:28:10+00:00",
+  "duration_min": 7.9,
+  "asof": "2026-09-30",
+  "universe": {
+    "total": 2563,
+    "n_added": 6,
+    "n_removed": 7,
+    "added": [
+      "ADROITIND",
+      "ARMEE",
+      "ELEVATE",
+      "GSPLTRANS",
+      "SWASTIKAIN",
+      "VARMORA"
+    ]
+  },
+  "rows": 2563,
+  "history_retrieved": 2563,
   "history_missing": 0,
-  "market_cap_present": 2442,
-  "sector_present": 2563,
-  "full_history": 2167,
+  "market_cap_present": 2437,
+  "sector_present": 2561,
+  "full_history": 2164,
   "cap_tiers": {
-    "small": 2314,
+    "small": 2313,
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": []
+  "missing_symbols": [],
+  "added_type": "OHLCV",
+  "summary": "Daily: OHLCV for 2563/2563 \u00b7 market cap 2437 \u00b7 sector 2561 \u00b7 full 52w-history 2164. Universe refreshed: +6 new / -7 delisted (now 2563)."
 }
