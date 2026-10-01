@@ -2,6 +2,7 @@
 
   📊 Screener        the staged momentum/volume funnel (universe → market-cap shortlist)
   🏢 Sector analysis universe → grouped by sector → top-5 leaders per sector, near-low tagged
+  📉 52-week lows    every stock trading within a ±% band of its 52-week low, closest first
   🔄 Data refresh    trigger the GitHub Actions producer (price / retry-missing / fundamentals)
                      and see how much of the universe came through (from data/run_report.json)
 
@@ -455,6 +456,63 @@ def page_sector():
             tbl += 1
 
 
+# ------------------------------------------------------------ 52-week lows
+def page_lows():
+    st.title("At 52-week low")
+    asof = df["asof"].max() if "asof" in df.columns else "?"
+    _freshness_banner(asof)
+
+    c1, c2 = st.columns([1, 2])
+    band_pct = c1.slider("“At 52-week low” band (±%)", 0.5, 15.0, 2.0, 0.5,
+                         help="A stock is flagged when its price is within this % of its "
+                              "52-week low (0.5% ≈ sitting right on the low).")
+    all_sectors = sorted(df["sector"].dropna().unique())
+    picked = c2.multiselect("Limit to sectors (blank = all)", all_sectors, default=[])
+
+    d = df.copy()
+    d["price_n"] = pd.to_numeric(d.get("price"), errors="coerce")
+    d["low_n"] = pd.to_numeric(d.get("low_52w_calc"), errors="coerce")
+    d["pct_from_low"] = ((d["price_n"] / d["low_n"] - 1) * 100).round(2)
+    band = band_pct / 100.0
+    at_low = d[d["low_n"].gt(0)
+               & d["price_n"].le(d["low_n"] * (1 + band))
+               & d["price_n"].ge(d["low_n"] * (1 - band))]
+    if picked:
+        at_low = at_low[at_low["sector"].isin(picked)]
+    at_low = at_low.sort_values("pct_from_low").reset_index(drop=True)   # closest to low first
+
+    st.caption(f"🟢 **{len(at_low):,}** stocks are within ±{band_pct:g}% of their 52-week low"
+               + (f" across {at_low['sector'].nunique()} sectors." if len(at_low) else ".")
+               + "  Sorted closest-to-low first · click any row to open its page.")
+    if at_low.empty:
+        st.info("No stocks are at their 52-week low in this band. Widen the band or clear the "
+                "sector filter.")
+        return
+
+    t = at_low.copy()
+    t["Rank"] = range(1, len(t) + 1)
+    t["Status"] = "At 52w low"
+    show = (t[["Rank", "symbol", "price", "low_52w_calc", "high_52w_calc", "pct_from_low",
+               "market_cap_cr", "cap_tag", "sector", "Status"]]
+            .rename(columns={"symbol": "Symbol", "price": "Price", "low_52w_calc": "52w low",
+                             "high_52w_calc": "52w high", "pct_from_low": "% above low",
+                             "market_cap_cr": "Mkt Cap (Cr)", "cap_tag": "Cap",
+                             "sector": "Sector"}))
+    sty = (show.style
+           .format({"Price": "{:,.2f}", "52w low": "{:,.2f}", "52w high": "{:,.2f}",
+                    "% above low": "{:+.2f}%", "Mkt Cap (Cr)": "{:,.0f}"}, na_rep="—")
+           .map(lambda v: _NEARLOW_STYLE if v == "At 52w low" else "", subset=["Status"]))
+    ev = st.dataframe(sty, hide_index=True, width="stretch", height=560,
+                      on_select="rerun", selection_mode="single-row",
+                      key=f"lows_{st.session_state.nonce}")
+    try:
+        rows = ev.selection.rows
+    except Exception:
+        rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
+    if rows:
+        open_detail(t["symbol"].tolist()[rows[0]])
+
+
 # ------------------------------------------------------------ Data refresh
 def _report_summary(rep):
     if not rep:
@@ -615,13 +673,15 @@ if st.session_state.detail_symbol:
 
 with st.sidebar:
     st.markdown("### View")
-    page = st.radio("View", ["📊 Screener", "🏢 Sector analysis", "🔄 Data refresh"],
-                    label_visibility="collapsed")
+    page = st.radio("View", ["📊 Screener", "🏢 Sector analysis", "📉 52-week lows",
+                             "🔄 Data refresh"], label_visibility="collapsed")
     st.divider()
 
 if page == "📊 Screener":
     page_screener()
 elif page == "🏢 Sector analysis":
     page_sector()
+elif page == "📉 52-week lows":
+    page_lows()
 else:
     page_refresh()
