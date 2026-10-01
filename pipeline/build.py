@@ -14,6 +14,18 @@ def _slug(s):
     return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-") if s else "unknown"
 
 
+def _universe_names():
+    """symbol -> company name from data/universe.csv (sourced from Upstox). Authoritative and
+    gap-free, unlike Yahoo's sparse longName. Returns {} if the file/column is unavailable."""
+    try:
+        u = pd.read_csv(config.UNIVERSE_CSV)
+        if "name" in u.columns:
+            return dict(zip(u["symbol"].astype(str), u["name"].astype(str)))
+    except Exception:
+        pass
+    return {}
+
+
 def _per_symbol(sym, h):
     """Derive the price/volume/momentum/52w fields for one symbol's OHLCV frame."""
     closes = h["close"].to_numpy(dtype="float64")
@@ -72,6 +84,9 @@ def _per_symbol_frame(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
     df["basic_industry"] = df["industry"]
     df["macro"] = df["sector"]
     df["sector_code"] = df["sector"].map(_slug)
+
+    # --- company name (from the universe file; falls back to the symbol) ---
+    df["company_name"] = df["symbol"].map(_universe_names()).fillna(df["symbol"])
     return df
 
 

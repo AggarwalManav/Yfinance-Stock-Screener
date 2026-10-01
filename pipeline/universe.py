@@ -30,8 +30,9 @@ def _fetch_angel(timeout=60):
     return r.json()
 
 
-def _fetch_upstox_isin(timeout=60):
-    """tradingsymbol -> ISIN for the NSE cash segment, from Upstox's public gzipped CSV."""
+def _fetch_upstox(timeout=60):
+    """tradingsymbol -> {isin, name} for the NSE cash segment, from Upstox's public gzipped
+    CSV. Upstox carries the real company name (Angel's `name` is just the symbol again)."""
     import csv
     import gzip
     import io
@@ -43,7 +44,8 @@ def _fetch_upstox_isin(timeout=60):
         for row in csv.DictReader(f):
             ik = row.get("instrument_key", "")
             if ik.startswith("NSE_EQ|"):
-                out[row.get("tradingsymbol", "")] = ik.split("|")[1]
+                out[row.get("tradingsymbol", "")] = {"isin": ik.split("|")[1],
+                                                     "name": (row.get("name") or "").strip()}
     return out
 
 
@@ -55,12 +57,12 @@ def refresh_universe(write=True, min_count=MIN_PLAUSIBLE):
             "added": [], "removed": [], "note": ""}
     try:
         angel = _fetch_angel()
-        isin_map = _fetch_upstox_isin()
+        upstox = _fetch_upstox()
     except Exception as e:
         info["note"] = f"provider fetch failed ({e}); kept existing universe"
         return info
-    if not isin_map:
-        info["note"] = "ISIN map empty; kept existing universe as a safety guard"
+    if not upstox:
+        info["note"] = "Upstox map empty; kept existing universe as a safety guard"
         return info
 
     rows, seen = [], set()
@@ -71,14 +73,17 @@ def refresh_universe(write=True, min_count=MIN_PLAUSIBLE):
         if not sym.endswith(EQUITY_SUFFIXES):
             continue
         base = sym.rsplit("-", 1)[0]
-        name = str(it.get("name", "")).strip()
+        angel_name = str(it.get("name", "")).strip()
         if not base or base in seen or base.endswith("-RE"):     # skip dups + rights entitlements
             continue
-        if "TEST" in base.upper() or "NSETEST" in name.upper():
+        if "TEST" in base.upper() or "NSETEST" in angel_name.upper():
             continue
-        isin = isin_map.get(base, "")
+        rec = upstox.get(base, {})
+        isin = rec.get("isin", "")
         if not isin.startswith("INE"):                           # company equity only (drop INF ETFs/funds)
             continue
+        # Upstox carries the real company name; fall back to Angel's (= symbol) if blank.
+        name = rec.get("name") or angel_name
         seen.add(base)
         rows.append({"symbol": base, "name": name, "isin": isin})
 

@@ -165,13 +165,14 @@ def close_detail():
 
 
 # ---------------------------------------------------------- table rendering
-_MOMENTUM_COLS = ["symbol", "alerts", "price", "low_52w_calc", "high_52w_calc",
+_MOMENTUM_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "high_52w_calc",
                   "up_days_5", "daily_ret_5", "daily_volume", "weekly_avg_volume",
                   "market_cap_cr", "cap_tag", "sector", "mcap_rank_overall"]
-_UNIVERSE_COLS = ["symbol", "alerts", "price", "cap_tag", "market_cap_cr",
+_UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "cap_tag", "market_cap_cr",
                   "mcap_rank_overall", "sector", "industry", "up_days_5",
                   "daily_volume", "weekly_avg_volume", "high_52w_calc", "low_52w_calc"]
 _COL_CFG = {
+    "company_name": st.column_config.TextColumn("Company"),
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
     "total_mcap_cr": st.column_config.NumberColumn("Sector Mkt Cap (Cr)", format="%.0f"),
     "daily_volume": st.column_config.NumberColumn("Vol (today)", format="%d"),
@@ -242,6 +243,9 @@ def render_detail(symbol):
     row = hit.iloc[0]
 
     st.title(f"{symbol}")
+    cname = row.get("company_name")
+    if cname and str(cname) != symbol:
+        st.markdown(f"**{cname}**")
     st.caption(f"{row.get('hierarchy', row.get('sector'))}   ·   as of {row.get('asof')}")
     if row.get("alert_tags") is not None and len(row["alert_tags"]):
         st.warning("Alerts: " + _tags_str(row["alert_tags"]))
