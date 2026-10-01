@@ -1,27 +1,30 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-09-30T18:11:44+00:00",
+  "generated_at_utc": "2026-10-01T04:00:49+00:00",
   "duration_min": 6.9,
-  "asof": "2026-09-30",
-  "universe": 2563,
-  "rows": 2563,
-  "history_retrieved": 2563,
+  "asof": "2026-10-01",
+  "universe": 2565,
+  "rows": 2565,
+  "history_retrieved": 2565,
   "history_missing": 0,
-  "market_cap_present": 2437,
-  "sector_present": 2561,
-  "full_history": 2164,
+  "market_cap_present": 2438,
+  "sector_present": 2563,
+  "full_history": 2163,
   "cap_tiers": {
-    "small": 2313,
+    "small": 2315,
     "mid": 150,
     "large": 100
   },
   "missing_symbols": [],
   "added_type": "OHLCV",
   "universe_delta": {
-    "total": 2563,
-    "n_added": 0,
+    "total": 2565,
+    "n_added": 2,
     "n_removed": 0,
-    "added": []
+    "added": [
+      "AONESTEELS",
+      "MONEYVIEW"
+    ]
   },
-  "summary": "Daily: OHLCV for 2563/2563 \u00b7 market cap 2437 \u00b7 sector 2561 \u00b7 full 52w-history 2164. Universe refreshed: +0 new / -0 delisted (now 2563)."
+  "summary": "Daily: OHLCV for 2565/2565 \u00b7 market cap 2438 \u00b7 sector 2563 \u00b7 full 52w-history 2163. Universe refreshed: +2 new / -0 delisted (now 2565)."
 }
