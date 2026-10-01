@@ -108,6 +108,7 @@ def _gh_recent_runs(repo, token, n=8):
             ist = None
         out.append({
             "status": w.get("status"), "conclusion": w.get("conclusion"),
+            "created_ts": ist,                               # tz-aware IST Timestamp (or None)
             "created_ist": (ist.strftime("%Y-%m-%d %H:%M IST") if ist is not None else ca),
             "created_date_ist": (ist.date() if ist is not None else None),
             "event": w.get("event"), "url": w.get("html_url"),
@@ -605,8 +606,14 @@ def page_refresh():
 
     runs = _gh_recent_runs(repo, token)
     in_progress = any(r["status"] in ("queued", "in_progress") for r in runs)
-    today_ist = pd.Timestamp.now(tz="Asia/Kolkata").date()
-    ran_today = any(r["created_date_ist"] == today_ist for r in runs)
+    # cooldown: block another run until COOLDOWN_MIN minutes after the last run started,
+    # so rapid re-clicks can't hammer Yahoo into rate-limiting us.
+    COOLDOWN_MIN = 10
+    now_ist = pd.Timestamp.now(tz="Asia/Kolkata")
+    last_ts = next((r["created_ts"] for r in runs if r["created_ts"] is not None), None)
+    mins_since = ((now_ist - last_ts).total_seconds() / 60) if last_ts is not None else 1e9
+    cooling = mins_since < COOLDOWN_MIN
+    cool_left = max(0, int(round(COOLDOWN_MIN - mins_since))) if cooling else 0
 
     # live status
     top = st.columns([4, 1])
@@ -637,18 +644,23 @@ def page_refresh():
     st.divider()
     # ── Price data ────────────────────────────────────────────────────────────
     st.subheader("Price data (OHLCV)")
-    daily_disabled = (not unlocked) or in_progress or ran_today
+    daily_disabled = (not unlocked) or in_progress or cooling
     b1, b2 = st.columns(2)
     if b1.button("🔄 Refresh price data", width="stretch", disabled=daily_disabled,
-                 help="Pull today's OHLCV for the whole universe (fundamentals reused from "
-                      "cache). Runs on GitHub Actions; the dashboard auto-updates in ~a few min."):
+                 help="Pull the latest OHLCV for the whole universe (fundamentals reused from "
+                      "cache). Runs on GitHub Actions; the dashboard auto-updates in ~a few min. "
+                      f"Re-runnable, but rate-limited to one run per {COOLDOWN_MIN} min."):
         _fire("daily", "Refresh price data")
-    if ran_today and not in_progress:
-        b1.caption("Already refreshed today — use ↻ later or Retry missing.")
-    elif in_progress:
+    if in_progress:
         b1.caption("A run is in progress.")
+    elif cooling:
+        b1.caption(f"⏳ Cooling down — re-runnable in ~{cool_left} min "
+                   "(limit: one run per 10 min to avoid Yahoo rate-limits).")
+    else:
+        b1.caption("Ready — pulls the latest available Yahoo data (EOD after close; "
+                   "delayed intraday during market hours).")
     if b2.button("♻️ Retry missing records", width="stretch",
-                 disabled=(not unlocked) or in_progress,
+                 disabled=(not unlocked) or in_progress or cooling,
                  help="Re-pull ONLY the symbols missing from the last snapshot and splice "
                       "them in. Use when the report below shows missing symbols."):
         _fire("recover", "Retry missing records")

@@ -51,8 +51,10 @@ The included data snapshot is committed so the dashboard has data on first deplo
   (pick a **mode**: `daily` / `recover` / `fundamentals`).
 - **Manual, from the dashboard's 🔄 Data-refresh view (optional):** three buttons, all firing the
   same workflow via the GitHub API — entirely on GitHub, no local machine:
-  - **Refresh price data** (`daily`) — OHLCV for the whole universe; *disabled once a run has
-    happened today* and while a run is in progress.
+  - **Refresh price data** (`daily`) — OHLCV for the whole universe; re-runnable, but
+    *rate-limited to one run per 10 minutes* (and disabled while a run is in progress) so rapid
+    clicks can't trigger Yahoo rate-limiting. Pulls the latest available Yahoo data — a complete
+    EOD snapshot after close, or a delayed/partial intraday snapshot if run during market hours.
   - **Retry missing records** (`recover`) — re-pulls only the symbols missing from the last
     snapshot and splices them in.
   - **Refresh fundamentals** (`fundamentals`) — forces a full market-cap/shares/sector re-pull.
