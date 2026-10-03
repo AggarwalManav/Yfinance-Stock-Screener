@@ -59,6 +59,24 @@ def _universe(limit=None):
     return syms[:limit] if limit else syms
 
 
+def _market_traded_today(probe="RELIANCE"):
+    """Cheap market-open probe: pull one liquid symbol and compare its latest bar date to
+    today (IST). If the latest bar isn't today, NSE didn't trade today — a weekend, an
+    exchange holiday, or pre-open — so a full universe pull would only re-fetch the last
+    session's data we already hold. Returns (traded_today: bool, last_bar_date_iso | None).
+    On any uncertainty (probe failed / no data), returns (True, None) so we never *wrongly*
+    skip a real trading day — we'd rather do a redundant pull than miss a live one."""
+    try:
+        df = fetch.history([probe], period="5d").get(probe)
+        if df is None or df.empty:
+            return True, None                       # uncertain -> proceed
+        last = pd.Timestamp(df.index[-1]).date()
+        today = pd.Timestamp.now(tz="Asia/Kolkata").date()
+        return (last >= today), last.isoformat()
+    except Exception:
+        return True, None                           # uncertain -> proceed
+
+
 def main(mode="daily", limit=None):
     t0 = time.time()
     uni_info = None
@@ -68,6 +86,25 @@ def main(mode="daily", limit=None):
         print(f"[universe] {uni_info['note']}", flush=True)
     syms = _universe(limit)
     print(f"=== run_daily [{mode}]: {len(syms)} universe symbols ===", flush=True)
+
+    # Market-closed guard (daily only): on weekends / NSE holidays / pre-open, Yahoo just
+    # returns the last session's bars. Don't re-pull the whole universe for data we already
+    # have — report "market closed" and leave the existing snapshot untouched.
+    if mode == "daily" and config.SNAPSHOT.exists():
+        traded, last = _market_traded_today()
+        if not traded:
+            existing = pd.read_parquet(config.SNAPSHOT)
+            day = pd.Timestamp.now(tz="Asia/Kolkata").strftime("%A")
+            extra = {"added_type": "none", "market_closed": True,
+                     "last_session": last,
+                     "summary": (f"Market closed today ({day}) — no new NSE session. "
+                                 f"Showing the last trading day ({last or 'last session'}); "
+                                 f"snapshot unchanged.")}
+            print(f"[daily] market closed today ({day}); last session {last} — "
+                  f"skipping full pull, keeping existing snapshot", flush=True)
+            _write_report(existing, syms, mode, time.time() - t0, extra)
+            print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
+            return
 
     if mode == "recover":
         # Re-pull ONLY what the last snapshot is missing; splice into it and recompute ranks.
