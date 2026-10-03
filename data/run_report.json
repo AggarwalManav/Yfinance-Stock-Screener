@@ -1,6 +1,6 @@
 {
   "mode": "retag",
-  "generated_at_utc": "2026-10-03T10:36:40+00:00",
+  "generated_at_utc": "2026-10-03T14:47:01+00:00",
   "duration_min": 0.0,
   "asof": "2026-10-01",
   "universe": 2568,
@@ -8,7 +8,7 @@
   "history_retrieved": 2568,
   "history_missing": 0,
   "market_cap_present": 2442,
-  "sector_present": 2568,
+  "sector_present": 2567,
   "full_history": 2168,
   "cap_tiers": {
     "small": 2318,
