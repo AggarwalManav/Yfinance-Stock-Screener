@@ -99,7 +99,7 @@ def _market_traded_today(probe="RELIANCE"):
         return True, None                           # uncertain -> proceed
 
 
-def main(mode="daily", limit=None):
+def main(mode="daily", limit=None, force=False):
     t0 = time.time()
     uni_info = None
 
@@ -130,7 +130,7 @@ def main(mode="daily", limit=None):
     # Market-closed guard (daily only): on weekends / NSE holidays / pre-open, Yahoo just
     # returns the last session's bars. Don't re-pull the whole universe for data we already
     # have — report "market closed" and leave the existing snapshot untouched.
-    if mode == "daily" and config.SNAPSHOT.exists():
+    if mode == "daily" and config.SNAPSHOT.exists() and not force:
         traded, last = _market_traded_today()
         if not traded:
             existing = pd.read_parquet(config.SNAPSHOT)
@@ -212,5 +212,8 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--refresh-fund", action="store_true",
                     help="alias for --mode fundamentals (back-compat)")
+    ap.add_argument("--force", action="store_true",
+                    help="daily: bypass the market-closed guard and pull even on weekends/"
+                         "holidays (e.g. to regenerate the snapshot after a schema change)")
     a = ap.parse_args()
-    main("fundamentals" if a.refresh_fund else a.mode, a.limit)
+    main("fundamentals" if a.refresh_fund else a.mode, a.limit, force=a.force)

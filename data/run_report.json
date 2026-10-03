@@ -1,21 +1,32 @@
 {
-  "mode": "retag",
-  "generated_at_utc": "2026-10-03T14:47:01+00:00",
-  "duration_min": 0.0,
+  "mode": "daily",
+  "generated_at_utc": "2026-10-03T15:17:48+00:00",
+  "duration_min": 12.7,
   "asof": "2026-10-01",
-  "universe": 2568,
+  "universe": 2572,
   "rows": 2568,
   "history_retrieved": 2568,
-  "history_missing": 0,
+  "history_missing": 4,
   "market_cap_present": 2442,
   "sector_present": 2567,
-  "full_history": 2168,
+  "full_history": 2181,
   "cap_tiers": {
     "small": 2318,
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [],
-  "added_type": "classification",
-  "summary": "Re-tagged sector/industry from screener.in \u2014 2567/2568 symbols now carry a screener classification."
+  "missing_symbols": [
+    "ACEVECTOR",
+    "GERMAN",
+    "ORIENTCABL",
+    "RUNWALENTR"
+  ],
+  "added_type": "OHLCV",
+  "universe_delta": {
+    "total": 2572,
+    "n_added": 0,
+    "n_removed": 0,
+    "added": []
+  },
+  "summary": "Daily: OHLCV for 2568/2572 \u00b7 market cap 2442 \u00b7 sector 2567 \u00b7 full 52w-history 2181. Universe refreshed: +0 new / -0 delisted (now 2572)."
 }
