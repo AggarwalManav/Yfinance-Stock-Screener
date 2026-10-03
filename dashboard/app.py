@@ -408,9 +408,10 @@ def _render_top5(ind_df, key):
     symbols = t["symbol"].tolist()          # display order -> for click mapping
     t["Rank"] = range(1, len(t) + 1)
     t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
-    show = (t[["Rank", "symbol", "market_cap_cr", "price", "low_52w_calc",
+    show = (t[["Rank", "symbol", "company_name", "market_cap_cr", "price", "low_52w_calc",
                "high_52w_calc", "pct_from_low", "Alert"]]
-            .rename(columns={"symbol": "Symbol", "market_cap_cr": "Mkt Cap (Cr)",
+            .rename(columns={"symbol": "Symbol", "company_name": "Company",
+                             "market_cap_cr": "Mkt Cap (Cr)",
                              "price": "Price", "low_52w_calc": "52w low",
                              "high_52w_calc": "52w high", "pct_from_low": "% above low"}))
     sty = (show.style
@@ -505,12 +506,12 @@ def page_lows():
     t = at_low.copy()
     t["Rank"] = range(1, len(t) + 1)
     t["Status"] = "At 52w low"
-    show = (t[["Rank", "symbol", "price", "low_52w_calc", "high_52w_calc", "pct_from_low",
-               "market_cap_cr", "cap_tag", "sector", "Status"]]
-            .rename(columns={"symbol": "Symbol", "price": "Price", "low_52w_calc": "52w low",
-                             "high_52w_calc": "52w high", "pct_from_low": "% above low",
-                             "market_cap_cr": "Mkt Cap (Cr)", "cap_tag": "Cap",
-                             "sector": "Sector"}))
+    show = (t[["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
+               "pct_from_low", "market_cap_cr", "cap_tag", "sector", "Status"]]
+            .rename(columns={"symbol": "Symbol", "company_name": "Company", "price": "Price",
+                             "low_52w_calc": "52w low", "high_52w_calc": "52w high",
+                             "pct_from_low": "% above low", "market_cap_cr": "Mkt Cap (Cr)",
+                             "cap_tag": "Cap", "sector": "Sector"}))
     sty = (show.style
            .format({"Price": "{:,.2f}", "52w low": "{:,.2f}", "52w high": "{:,.2f}",
                     "% above low": "{:+.2f}%", "Mkt Cap (Cr)": "{:,.0f}"}, na_rep="—")
@@ -527,15 +528,6 @@ def page_lows():
 
 
 # ------------------------------------------------------------ Data refresh
-def _market_closed_banner(rep):
-    """Prominent 'markets closed' notice (weekend / exchange holiday / pre-open) — shown at
-    the top of the refresh page so it's the first thing seen when a run was a no-op."""
-    if rep and rep.get("market_closed"):
-        st.info(f"🛑 **Markets closed today** — no new NSE session. Showing the last "
-                f"trading day (**{rep.get('last_session') or rep.get('asof')}**); the "
-                f"snapshot was left unchanged. (Weekends / exchange holidays don't trade.)")
-
-
 def _report_summary(rep):
     if not rep:
         st.info("No run report yet — it appears after the first run of the new producer "
@@ -597,7 +589,6 @@ def page_refresh():
     st.title("Data refresh")
     repo, token, pw = _gh_cfg()
     rep = load_report()
-    _market_closed_banner(rep)
 
     with st.expander("ℹ️ What does each button pull? (OHLCV vs fundamentals)"):
         st.markdown(
