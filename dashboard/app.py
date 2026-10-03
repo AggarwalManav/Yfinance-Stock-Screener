@@ -206,6 +206,17 @@ def _collapsed_chain(row):
 if _TIER_COLS:
     df["hierarchy"] = df[_TIER_COLS].apply(lambda r: " › ".join(_collapsed_chain(r)), axis=1)
 
+# Rivals / within-group rank at the DEEPEST tier, recomputed on the *active* taxonomy so the
+# toggle stays honest (airlines vs airlines under either classification, never clubbed).
+if "basic_industry" in df.columns and "market_cap_cr" in df.columns:
+    df["peer_code"] = df["basic_industry"].map(_slug)
+    df["peer_group_name"] = df["basic_industry"]
+    df["mcap_rank_in_peer"] = (df.groupby("peer_code")["market_cap_cr"]
+                               .rank(ascending=False, method="first").astype("Int64"))
+    _peer_leader = (df.sort_values("market_cap_cr", ascending=False)
+                    .groupby("peer_code")["symbol"].first())
+    df["peer_leader"] = df["peer_code"].map(_peer_leader)
+
 st.session_state.setdefault("detail_symbol", None)
 st.session_state.setdefault("nonce", 0)   # bumped on Back -> clears table selections
 
@@ -227,7 +238,8 @@ _MOMENTUM_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "
                   "market_cap_cr", "cap_tag", "sector", "mcap_rank_overall"]
 _UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "cap_tag", "market_cap_cr",
                   "mcap_rank_overall", "sector", "industry", "up_days_5",
-                  "daily_volume", "weekly_avg_volume", "high_52w_calc", "low_52w_calc"]
+                  "daily_volume", "weekly_avg_volume", "high_52w_calc", "low_52w_calc",
+                  "pct_from_low_52w", "high_all_calc", "low_all_calc", "pct_from_low_all"]
 _COL_CFG = {
     "company_name": st.column_config.TextColumn("Company"),
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
@@ -240,6 +252,10 @@ _COL_CFG = {
     "low_52w_calc": st.column_config.NumberColumn("52w low", format="%.2f"),
     "high_52w_calc": st.column_config.NumberColumn("52w high", format="%.2f"),
     "pct_from_low": st.column_config.NumberColumn("% above 52w low", format="%.2f%%"),
+    "pct_from_low_52w": st.column_config.NumberColumn("% above 52w low", format="%.2f%%"),
+    "low_all_calc": st.column_config.NumberColumn("All-time low", format="%.2f"),
+    "high_all_calc": st.column_config.NumberColumn("All-time high", format="%.2f"),
+    "pct_from_low_all": st.column_config.NumberColumn("% above all-time low", format="%.2f%%"),
     "alerts": st.column_config.TextColumn("Alerts"),
     "n_stocks": st.column_config.NumberColumn("# stocks", format="%d"),
     "near_low_count": st.column_config.NumberColumn("# near low", format="%d"),
@@ -342,10 +358,11 @@ def render_detail(symbol):
                      + ("🔼 above" if ratio > 1 else "🔽 below"))
 
     with right:
+        leaf = row.get("peer_group_name") or row.get("basic_industry") or row.get("sector")
         st.subheader("Valuation & ranking")
         st.write(f"Overall market-cap rank: **#{row.get('mcap_rank_overall')}**")
-        st.write(f"Rank within sector: **#{row.get('mcap_rank_in_sector')}**  "
-                 f"(leader: {row.get('sector_leader')})")
+        st.write(f"Rank within **{leaf}**: **#{row.get('mcap_rank_in_peer')}**  "
+                 f"(leader: {row.get('peer_leader')})")
         src = row.get("shares_source")
         st.write(f"Shares outstanding: **{row.get('shares_used'):,.0f}**"
                  + (f"  (source: {src})" if src else "")
@@ -354,23 +371,45 @@ def render_detail(symbol):
         st.subheader("Hierarchy")
         st.write(row.get("hierarchy", f"{row.get('sector')} › {row.get('industry')}"))
 
-        st.subheader("52-week range (split/bonus adjusted)")
-        st.write(f"High: ₹{row.get('high_52w_calc'):,.2f} · "
-                 f"Low: ₹{row.get('low_52w_calc'):,.2f}")
+        st.subheader("Price range (split/bonus adjusted)")
+        pl52, pla = row.get("pct_from_low_52w"), row.get("pct_from_low_all")
+        st.write(f"**52-week** — High ₹{row.get('high_52w_calc'):,.2f} · "
+                 f"Low ₹{row.get('low_52w_calc'):,.2f}"
+                 + (f"  ·  **{pl52:+.1f}%** above 52w low" if pd.notna(pl52) else ""))
+        ha, la = row.get("high_all_calc"), row.get("low_all_calc")
+        if pd.notna(ha) and pd.notna(la):
+            st.write(f"**All-time** — High ₹{ha:,.2f} · Low ₹{la:,.2f}"
+                     + (f"  ·  **{pla:+.1f}%** above all-time low" if pd.notna(pla) else ""))
         hd = row.get("history_days")
         if pd.notna(hd) and not row.get("full_history", True):
             st.info(f"⚠️ Short history: only {int(hd)} trading days "
-                    f"(<{config.MIN_FULL_HISTORY_DAYS}) — 52w low is the since-listing low.")
+                    f"(<{config.MIN_FULL_HISTORY_DAYS}) — levels are since-listing.")
 
-        st.subheader("Sector rivals (by market cap)")
-        peers = row.get("sector_peers_top")
-        peer_syms = list(peers) if peers is not None else []
-        peer_df = df[df["symbol"].isin(peer_syms)]
+        st.subheader(f"Rivals — {leaf} (by market cap)")
+        st.caption("Same deepest-tier peer group · 👆 click a rival to open its page.")
+        peer_df = df[df["peer_code"] == row.get("peer_code")] if "peer_code" in df.columns \
+            else df.iloc[0:0]
+        peer_df = peer_df.sort_values("market_cap_cr", ascending=False).head(15).reset_index(drop=True)
         if not peer_df.empty:
-            st.dataframe(
-                peer_df[["symbol", "market_cap_cr", "mcap_rank_in_sector"]]
-                .sort_values("market_cap_cr", ascending=False),
-                hide_index=True, width="stretch")
+            rivals = (peer_df[["mcap_rank_in_peer", "symbol", "company_name", "price",
+                               "market_cap_cr", "low_52w_calc", "high_52w_calc"]]
+                      .rename(columns={"mcap_rank_in_peer": "Rank", "symbol": "Symbol",
+                                       "company_name": "Company", "price": "Price",
+                                       "market_cap_cr": "Mkt Cap (Cr)",
+                                       "low_52w_calc": "52w low", "high_52w_calc": "52w high"}))
+            sty = rivals.style.format({"Price": "₹{:,.2f}", "Mkt Cap (Cr)": "{:,.0f}",
+                                       "52w low": "₹{:,.2f}", "52w high": "₹{:,.2f}"}, na_rep="—")
+            ev = st.dataframe(sty, hide_index=True, width="stretch",
+                              on_select="rerun", selection_mode="single-row",
+                              key=f"rivals_{symbol}_{st.session_state.nonce}")
+            try:
+                rows = ev.selection.rows
+            except Exception:
+                rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
+            if rows:
+                tgt = str(peer_df.iloc[rows[0]]["symbol"])
+                if tgt != symbol:
+                    open_detail(tgt)
 
 
 # ------------------------------------------------------------ pipeline (Screener)

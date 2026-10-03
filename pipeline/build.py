@@ -49,10 +49,17 @@ def _per_symbol(sym, h):
     wk_vol = float(vols[-5:].sum()) if n else 0.0
     mo_vol = float(vols[-21:].sum()) if n else 0.0
 
+    # history is now the FULL series (period="max"): slice the trailing year for the "52-week"
+    # levels, and use the whole series for all-time high/low.
+    h52 = h.tail(config.DAYS_52W)
+    price = round(float(closes[-1]), 2)
+    low_52w = round(float(h52["low"].min()), 2)
+    low_all = round(float(h["low"].min()), 2)
+
     return {
         "symbol": sym,
         "asof": h.index[-1].date().isoformat(),
-        "price": round(float(closes[-1]), 2),
+        "price": price,
         "daily_volume": int(vols[-1]) if n else 0,
         "weekly_volume": int(wk_vol),
         "weekly_avg_volume": int(round(wk_vol / 5)),
@@ -63,8 +70,12 @@ def _per_symbol(sym, h):
         "daily_ret_5": rets5,
         "up_days_5": int(sum(1 for r in rets5 if r > 0)),
         "days_compared": len(rets5),
-        "high_52w_calc": round(float(h["high"].max()), 2),
-        "low_52w_calc": round(float(h["low"].min()), 2),
+        "high_52w_calc": round(float(h52["high"].max()), 2),
+        "low_52w_calc": low_52w,
+        "pct_from_low_52w": round((price / low_52w - 1) * 100, 2) if low_52w else None,
+        "high_all_calc": round(float(h["high"].max()), 2),
+        "low_all_calc": low_all,
+        "pct_from_low_all": round((price / low_all - 1) * 100, 2) if low_all else None,
         "history_days": n,
         "full_history": bool(n >= config.MIN_FULL_HISTORY_DAYS),
     }
@@ -150,18 +161,21 @@ def _cross_section(df: pd.DataFrame) -> pd.DataFrame:
          (rank <= config.MID_CAP_MAX_RANK).fillna(False).to_numpy(dtype=bool)],
         ["large", "mid"], default="small")
 
-    # --- within-sector rank, leader, peers ---
-    df["mcap_rank_in_sector"] = (df.groupby("sector_code")["market_cap_cr"]
-                                 .rank(ascending=False, method="first").astype("Int64"))
+    # --- rivals & within-group rank at the DEEPEST tier (basic_industry) ---
+    # Rivals/rankings must be like-for-like: airlines ranked against airlines, not all of
+    # transport. The peer group is the deepest classification tier, keyed by peer_code.
+    df["peer_code"] = df["basic_industry"].map(_slug)
+    df["mcap_rank_in_peer"] = (df.groupby("peer_code")["market_cap_cr"]
+                               .rank(ascending=False, method="first").astype("Int64"))
     leader = (df.sort_values("market_cap_cr", ascending=False)
-              .groupby("sector_code")["symbol"].first())
-    df["sector_leader"] = df["sector_code"].map(leader)
+              .groupby("peer_code")["symbol"].first())
+    df["peer_leader"] = df["peer_code"].map(leader)
     peers = (df.sort_values("market_cap_cr", ascending=False)
-             .groupby("sector_code")["symbol"]
+             .groupby("peer_code")["symbol"]
              .apply(lambda s: list(s.head(config.PEERS_TOP_N))))
-    df["sector_peers_top"] = df["sector_code"].map(peers)
-    df["peer_group_level"] = "sector"
-    df["peer_note"] = ""
+    df["peer_top"] = df["peer_code"].map(peers)
+    df["peer_group_level"] = "basic_industry"
+    df["peer_group_name"] = df["basic_industry"]
 
     # --- alerts / event flags ---
     df["alert_tags"] = df["full_history"].map(lambda ok: [] if ok else ["INSUFFICIENT_HISTORY"])

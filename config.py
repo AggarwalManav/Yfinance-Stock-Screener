@@ -20,7 +20,8 @@ RUN_REPORT = DATA / "run_report.json"         # last producer run: counts + miss
 SCREENER_SECTORS = DATA / "screener_sectors.csv"   # static screener.in 4-tier classification (committed)
 
 # --- tunables ---
-HISTORY_PERIOD = "1y"          # yfinance history window (52-week metrics + momentum)
+HISTORY_PERIOD = "max"         # full available history: all-time high/low + (sliced) 52w + momentum
+DAYS_52W = 252                 # trailing trading days treated as the "52-week" window
 HISTORY_BATCH = 50             # tickers per yf.download call (bulk-of-2564 gets rate-limited)
 BATCH_SLEEP = 1.5              # seconds between history batches (politeness)
 MAX_RETRIES = 4               # retries on YFRateLimitError, exponential backoff
@@ -28,7 +29,7 @@ BACKOFF_BASE = 5.0            # first backoff sleep (s); doubles each retry
 MIN_FULL_HISTORY_DAYS = 240    # >= this many trading days ⇒ full_history=True
 FUND_TTL_DAYS = 7              # re-pull fundamentals (mcap/shares/sector) at most weekly
 MOMENTUM_LOOKBACK = 5          # trading days for the up_days_5 momentum read
-PEERS_TOP_N = 4               # sector_peers_top size
+PEERS_TOP_N = 4               # rivals shown per leaf (deepest-tier) peer group
 
 # SEBI-style market-cap tiers by overall market-cap rank
 LARGE_CAP_MAX_RANK = 100       # ranks 1..100  -> large

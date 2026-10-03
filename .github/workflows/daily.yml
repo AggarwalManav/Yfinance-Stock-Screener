@@ -25,7 +25,7 @@ concurrency:
 jobs:
   produce:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55   # period="max" (all-time high/low) pulls more history than "1y"
     steps:
       - uses: actions/checkout@v4
 
