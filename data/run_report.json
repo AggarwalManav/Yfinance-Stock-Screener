@@ -1,28 +1,21 @@
 {
-  "mode": "daily",
-  "generated_at_utc": "2026-10-03T07:28:17+00:00",
-  "duration_min": 0.1,
+  "mode": "retag",
+  "generated_at_utc": "2026-10-03T10:36:40+00:00",
+  "duration_min": 0.0,
   "asof": "2026-10-01",
-  "universe": 2572,
+  "universe": 2568,
   "rows": 2568,
   "history_retrieved": 2568,
-  "history_missing": 4,
+  "history_missing": 0,
   "market_cap_present": 2442,
-  "sector_present": 2566,
+  "sector_present": 2568,
   "full_history": 2168,
   "cap_tiers": {
     "small": 2318,
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [
-    "ACEVECTOR",
-    "GERMAN",
-    "ORIENTCABL",
-    "RUNWALENTR"
-  ],
-  "added_type": "none",
-  "market_closed": true,
-  "last_session": "2026-10-01",
-  "summary": "Market closed today (Saturday) \u2014 no new NSE session. Showing the last trading day (2026-10-01); snapshot unchanged."
+  "missing_symbols": [],
+  "added_type": "classification",
+  "summary": "Re-tagged sector/industry from screener.in \u2014 2567/2568 symbols now carry a screener classification."
 }

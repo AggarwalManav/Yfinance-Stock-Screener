@@ -13,6 +13,7 @@ split/bonus adjusted (auto_adjust), so there is no separate events ledger.
 Run:  streamlit run dashboard/app.py
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -151,6 +152,42 @@ if df is None:
     st.stop()
 
 df = df.copy()
+
+
+def _slug(s):
+    return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-") or "unknown"
+
+
+def _apply_classification(d, mode):
+    """Swap the active sector/industry taxonomy per the sidebar toggle. The snapshot carries
+    both: screener.in (India-correct, granular) as the default sector/industry, and the Yahoo
+    GICS originals under yf_*. Prices/fundamentals/everything else are untouched."""
+    if mode.startswith("Yahoo") and "yf_sector" in d.columns:
+        d = d.copy()
+        d["sector"] = d["yf_sector"].replace("", "Unknown").fillna("Unknown")
+        d["industry"] = d["yf_industry"].replace("", "Unknown").fillna("Unknown")
+        d["basic_industry"] = d["industry"]
+        d["macro"] = d["sector"]
+        d["sector_code"] = d["sector"].map(_slug)
+    return d
+
+
+_has_screener = "scr_sector" in df.columns and df["scr_sector"].astype(bool).any()
+with st.sidebar:
+    st.markdown("### Classification")
+    if _has_screener:
+        _clf = st.radio("Classification", ["🇮🇳 Screener (India)", "Yahoo (GICS)"],
+                        label_visibility="collapsed",
+                        help="Sector & industry taxonomy only — prices and fundamentals are "
+                             "identical either way. Screener.in is India-correct and granular "
+                             "(preferred); Yahoo is GICS (coarser, sometimes wrong for Indian "
+                             "names).")
+    else:
+        _clf = "Yahoo (GICS)"
+        st.caption("Yahoo (GICS) — screener.in map not built yet.")
+    st.divider()
+df = _apply_classification(df, _clf)
+
 if "alert_tags" in df.columns:
     df["alerts"] = df["alert_tags"].map(_tags_str)
 # Sector › Industry › Basic-industry breadcrumb (the hierarchy the user asked to surface).

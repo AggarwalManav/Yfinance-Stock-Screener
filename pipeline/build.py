@@ -26,6 +26,17 @@ def _universe_names():
     return {}
 
 
+def _screener_classification():
+    """symbol -> screener.in 4-tier classification (broad_sector/sector/broad_industry/industry),
+    from the committed static map (pipeline/screener_sectors.py builds it). India-correct and
+    granular — the preferred taxonomy. Returns None if the file isn't present yet."""
+    try:
+        s = pd.read_csv(config.SCREENER_SECTORS, dtype=str).fillna("")
+        return s.drop_duplicates("symbol").set_index("symbol")
+    except Exception:
+        return None
+
+
 def _per_symbol(sym, h):
     """Derive the price/volume/momentum/52w fields for one symbol's OHLCV frame."""
     closes = h["close"].to_numpy(dtype="float64")
@@ -78,16 +89,53 @@ def _per_symbol_frame(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
     df["shares_used"] = shares
     df["shares_source"] = np.where(shares.notna(), "yahoo", None)
 
-    # --- taxonomy from Yahoo (no NSE hierarchy available; synthesize compatibly) ---
-    df["sector"] = df["sector"].fillna("Unknown")
-    df["industry"] = df["industry"].fillna("Unknown")
-    df["basic_industry"] = df["industry"]
-    df["macro"] = df["sector"]
-    df["sector_code"] = df["sector"].map(_slug)
+    df = _apply_taxonomy(df)
 
     # --- company name (from the universe file; falls back to the symbol) ---
     df["company_name"] = df["symbol"].map(_universe_names()).fillna(df["symbol"])
     return df
+
+
+def _apply_taxonomy(df):
+    """Set the sector/industry taxonomy: Yahoo (always present) under yf_*, plus the preferred
+    screener.in overlay under scr_*, with the display columns defaulting to screener-where-present
+    and falling back to Yahoo. Price-independent, so it can be re-applied to an existing snapshot
+    (see retag()). Expects df to carry raw Yahoo `sector`/`industry` on first call; subsequent
+    calls read yf_* if already materialised."""
+    df = df.copy()
+    base_sector = df["yf_sector"] if "yf_sector" in df.columns else df.get("sector")
+    base_ind = df["yf_industry"] if "yf_industry" in df.columns else df.get("industry")
+    df["yf_sector"] = base_sector.fillna("Unknown")
+    df["yf_industry"] = base_ind.fillna("Unknown")
+
+    scr = _screener_classification()
+    for col, src in [("scr_broad_sector", "broad_sector"), ("scr_sector", "sector"),
+                     ("scr_broad_industry", "broad_industry"), ("scr_industry", "industry")]:
+        df[col] = (df["symbol"].map(scr[src]) if scr is not None and src in scr.columns
+                   else "").astype(object)
+        df[col] = df[col].fillna("")
+
+    # default display taxonomy = screener where present, else Yahoo fallback (new IPOs etc.).
+    # Breadcrumb reads Sector › Broad Industry › Industry: group by the mid-granular Broad
+    # Industry, keep the most granular Industry as basic_industry for the stock detail page.
+    df["sector"] = df["scr_sector"].where(df["scr_sector"].astype(bool), df["yf_sector"])
+    df["industry"] = df["scr_broad_industry"].where(df["scr_broad_industry"].astype(bool),
+                                                    df["yf_industry"])
+    df["basic_industry"] = df["scr_industry"].where(df["scr_industry"].astype(bool),
+                                                    df["industry"])
+    df["sector"] = df["sector"].replace("", "Unknown").fillna("Unknown")
+    df["industry"] = df["industry"].replace("", "Unknown").fillna("Unknown")
+    df["basic_industry"] = df["basic_industry"].replace("", "Unknown").fillna("Unknown")
+    df["macro"] = df["scr_broad_sector"].where(df["scr_broad_sector"].astype(bool), df["sector"])
+    df["sector_code"] = df["sector"].map(_slug)
+    return df
+
+
+def retag(existing: pd.DataFrame) -> pd.DataFrame:
+    """Re-apply the taxonomy to an existing snapshot from the committed screener.in map, with no
+    Yahoo pull (classification is static and price-independent). Recomputes cross-sectional fields
+    since sector grouping may change."""
+    return _cross_section(_apply_taxonomy(existing))
 
 
 def _cross_section(df: pd.DataFrame) -> pd.DataFrame:

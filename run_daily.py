@@ -83,6 +83,24 @@ def _market_traded_today(probe="RELIANCE"):
 def main(mode="daily", limit=None):
     t0 = time.time()
     uni_info = None
+
+    if mode == "retag":
+        # Re-apply sector/industry classification from the committed screener.in map. No Yahoo
+        # pull — classification is static and price-independent, so this works any day.
+        if not config.SNAPSHOT.exists():
+            print("[retag] no snapshot to retag — run a daily first", flush=True)
+            return
+        df = build.retag(pd.read_parquet(config.SNAPSHOT))
+        df.to_parquet(config.SNAPSHOT, index=False)
+        scr_n = int((df.get("scr_sector", pd.Series(dtype=str)).astype(str).str.len() > 0).sum())
+        extra = {"added_type": "classification",
+                 "summary": (f"Re-tagged sector/industry from screener.in — {scr_n}/{len(df)} "
+                             f"symbols now carry a screener classification.")}
+        print(f"[retag] {extra['summary']}", flush=True)
+        _write_report(df, df["symbol"].tolist(), mode, time.time() - t0, extra)
+        print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
+        return
+
     if mode == "daily":
         # keep the universe current (IPOs in / delistings out) before pulling — best-effort.
         uni_info = universe.refresh_universe()
@@ -163,7 +181,8 @@ def main(mode="daily", limit=None):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["daily", "recover", "fundamentals"], default="daily")
+    ap.add_argument("--mode", choices=["daily", "recover", "fundamentals", "retag"],
+                    default="daily")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--refresh-fund", action="store_true",
                     help="alias for --mode fundamentals (back-compat)")

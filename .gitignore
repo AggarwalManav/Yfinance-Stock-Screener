@@ -4,3 +4,4 @@ __pycache__/
 logs_*.txt
 data/.refresh.lock
 .streamlit/secrets.toml
+logs/
