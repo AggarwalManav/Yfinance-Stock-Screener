@@ -58,8 +58,34 @@ def toggle_interested(sym):
     _LS.setItem(_INTERESTED_KEY, json.dumps(sorted(s)), key="ls_interested_set")
 
 
-def _star(sym):
-    return "★" if sym in _interested() else ""
+def clear_interested():
+    """Empty the whole interested list (button on_click)."""
+    st.session_state.interested = set()
+    _LS.setItem(_INTERESTED_KEY, json.dumps([]), key="ls_interested_clear")
+
+
+def _interested_click(statekey, listkey):
+    """ButtonColumn callback: map the clicked row index -> symbol -> toggle."""
+    cs = st.session_state.get(statekey)
+    row = getattr(cs, "row", None)
+    if row is None and isinstance(cs, dict):
+        row = cs.get("row")
+    syms = st.session_state.get(listkey, [])
+    if row is not None and 0 <= row < len(syms):
+        toggle_interested(syms[row])
+
+
+def _int_button(table_key, symbols):
+    """Build the in-row interested toggle: returns (labels, state_key, ButtonColumn config).
+    Stashes the display-order symbols so the click callback can resolve row -> symbol."""
+    symbols = list(symbols)
+    listkey, statekey = f"int_syms_{table_key}", f"int_click_{table_key}"
+    st.session_state[listkey] = symbols
+    labels = ["★ Added" if s in _interested() else "☆ Add" for s in symbols]
+    cfg = st.column_config.ButtonColumn("Interested", width="small", key=statekey,
+                                        help="Add/remove this stock from your interested list",
+                                        on_click=_interested_click, args=(statekey, listkey))
+    return labels, statekey, cfg
 
 _BADGE = {"IPO/NEW": "🟢", "SPLIT": "🟣", "BONUS": "🔵", "RIGHTS": "🟠",
           "DIVIDEND": "🟡", "DELISTED": "🔴", "INSUFFICIENT_HISTORY": "⚠️"}
@@ -247,7 +273,6 @@ _UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "cap_tag", "marke
                   "daily_volume", "weekly_avg_volume", "high_52w_calc", "low_52w_calc",
                   "pct_from_low_52w", "high_all_calc", "low_all_calc", "pct_from_low_all"]
 _COL_CFG = {
-    "★": st.column_config.TextColumn("★", width="small", help="In your interested list"),
     "company_name": st.column_config.TextColumn("Company"),
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
     "total_mcap_cr": st.column_config.NumberColumn("Sector Mkt Cap (Cr)", format="%.0f"),
@@ -351,14 +376,17 @@ def clickable_table(stage_df, key, cols, sort_col="market_cap_cr", height=520, o
     d = d.reset_index(drop=True)
     shown = [c for c in cols if c in d.columns]
     disp = d[shown].copy()
-    disp.insert(0, "★", d["symbol"].map(_star).values)   # interested marker, same row order
+    labels, statekey, bcfg = _int_button(key, d["symbol"].tolist())
+    disp.insert(0, "Interested", labels)        # in-row toggle button, same row order
+    cfg = {**_COL_CFG, "Interested": bcfg}
     if on_click:
-        st.caption("👆 Click any row to open that stock's detail page.  ★ = in your interested list.")
+        st.caption("👆 Click a row to open its detail page · use the **Interested** button to "
+                   "add/remove a stock from your list.")
     ev = st.dataframe(
         disp, key=f"{key}_{st.session_state.nonce}",
         on_select="rerun" if on_click else "ignore",
         selection_mode="single-row", width="stretch", hide_index=True,
-        height=height, column_config=_COL_CFG,
+        height=height, column_config=cfg,
     )
     if not on_click:
         return
@@ -366,7 +394,8 @@ def clickable_table(stage_df, key, cols, sort_col="market_cap_cr", height=520, o
         rows = ev.selection.rows
     except Exception:
         rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
-    if rows:
+    # a Interested-button click sets its state this run — don't also open the detail page
+    if rows and not st.session_state.get(statekey):
         open_detail(str(d.iloc[rows[0]]["symbol"]))
 
 
@@ -588,19 +617,21 @@ def _render_top5(ind_df, key):
                              "market_cap_cr": "Mkt Cap (Cr)",
                              "price": "Price", "low_52w_calc": "52w low",
                              "high_52w_calc": "52w high", "pct_from_low": "% above low"}))
-    show.insert(0, "★", t["symbol"].map(_star).values)
+    labels, statekey, bcfg = _int_button(key, symbols)
+    show.insert(0, "Interested", labels)
     sty = (show.style
            .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}", "52w low": "{:,.2f}",
                     "52w high": "{:,.2f}", "% above low": "{:+.2f}%"}, na_rep="—")
            .map(lambda v: _NEARLOW_STYLE if v == "Near 52w low" else "", subset=["Alert"]))
     ev = st.dataframe(sty, hide_index=True, width="stretch",
                       on_select="rerun", selection_mode="single-row",
+                      column_config={"Interested": bcfg},
                       key=f"{key}_{st.session_state.nonce}")
     try:
         rows = ev.selection.rows
     except Exception:
         rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
-    if rows:
+    if rows and not st.session_state.get(statekey):
         open_detail(symbols[rows[0]])
 
 
@@ -692,20 +723,23 @@ def page_lows():
                              "low_52w_calc": "52w low", "high_52w_calc": "52w high",
                              "pct_from_low": "% above low", "market_cap_cr": "Mkt Cap (Cr)",
                              "cap_tag": "Cap", "sector": "Sector"}))
-    show.insert(0, "★", t["symbol"].map(_star).values)
+    syms = t["symbol"].tolist()
+    labels, statekey, bcfg = _int_button("lows", syms)
+    show.insert(0, "Interested", labels)
     sty = (show.style
            .format({"Price": "{:,.2f}", "52w low": "{:,.2f}", "52w high": "{:,.2f}",
                     "% above low": "{:+.2f}%", "Mkt Cap (Cr)": "{:,.0f}"}, na_rep="—")
            .map(lambda v: _NEARLOW_STYLE if v == "At 52w low" else "", subset=["Status"]))
     ev = st.dataframe(sty, hide_index=True, width="stretch", height=560,
                       on_select="rerun", selection_mode="single-row",
+                      column_config={"Interested": bcfg},
                       key=f"lows_{st.session_state.nonce}")
     try:
         rows = ev.selection.rows
     except Exception:
         rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
-    if rows:
-        open_detail(t["symbol"].tolist()[rows[0]])
+    if rows and not st.session_state.get(statekey):
+        open_detail(syms[rows[0]])
 
 
 # ------------------------------------------------------------ Data refresh
@@ -888,7 +922,9 @@ def page_interested():
         return
     present = df[df["symbol"].isin(ints)]
     missing = sorted(ints - set(df["symbol"].astype(str)))
-    st.caption(f"**{len(present):,}** stock(s) in your list.")
+    c1, c2 = st.columns([3, 1])
+    c1.caption(f"**{len(present):,}** stock(s) in your list.")
+    c2.button("🗑️ Clear list", width="stretch", on_click=clear_interested)
     clickable_table(present, key="interested", cols=_UNIVERSE_COLS)
     if missing:
         st.caption("Not in the current snapshot (kept, will reappear if re-listed): "

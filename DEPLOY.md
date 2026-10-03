@@ -46,9 +46,10 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   deep industry), top-5 by market cap at the deepest tier so like compares with like; near-52w-low
   stocks carry a green tag.
 - **📉 52-week lows** — stocks sitting on their 52-week low.
-- **⭐ Interested** — a personal watchlist. "☆ Add to interested" on any stock's detail page;
-  the ★ marker shows in every table. **Stored in each viewer's own browser (localStorage)** — it
-  survives refresh but is private to that viewer, *not* shared across people on the same link.
+- **⭐ Interested** — a personal watchlist. Every table has an in-row **Interested** button
+  (☆ Add ⇄ ★ Added); the detail page has one too, and the Interested view has a **Clear list**
+  button. **Stored in each viewer's own browser (localStorage)** — it survives refresh but is
+  private to that viewer, *not* shared across people on the same link.
 - **🔄 Data refresh** — trigger the price pull and see coverage counts (below).
 - Every view has a **cascading taxonomy filter**: pick any tier and the others constrain to match;
   pick a deep grain (e.g. *Shipping*) and the grains above it auto-fill to its parents.
