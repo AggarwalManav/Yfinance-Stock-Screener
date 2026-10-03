@@ -158,36 +158,6 @@ def _slug(s):
     return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-") or "unknown"
 
 
-def _apply_classification(d, mode):
-    """Swap the active sector/industry taxonomy per the sidebar toggle. The snapshot carries
-    both: screener.in (India-correct, granular) as the default sector/industry, and the Yahoo
-    GICS originals under yf_*. Prices/fundamentals/everything else are untouched."""
-    if mode.startswith("Yahoo") and "yf_sector" in d.columns:
-        d = d.copy()
-        d["sector"] = d["yf_sector"].replace("", "Unknown").fillna("Unknown")
-        d["industry"] = d["yf_industry"].replace("", "Unknown").fillna("Unknown")
-        d["basic_industry"] = d["industry"]
-        d["macro"] = d["sector"]
-        d["sector_code"] = d["sector"].map(_slug)
-    return d
-
-
-_has_screener = "scr_sector" in df.columns and df["scr_sector"].astype(bool).any()
-with st.sidebar:
-    st.markdown("### Classification")
-    if _has_screener:
-        _clf = st.radio("Classification", ["🇮🇳 Screener (India)", "Yahoo (GICS)"],
-                        label_visibility="collapsed",
-                        help="Sector & industry taxonomy only — prices and fundamentals are "
-                             "identical either way. Screener.in is India-correct and granular "
-                             "(preferred); Yahoo is GICS (coarser, sometimes wrong for Indian "
-                             "names).")
-    else:
-        _clf = "Yahoo (GICS)"
-        st.caption("Yahoo (GICS) — screener.in map not built yet.")
-    st.divider()
-df = _apply_classification(df, _clf)
-
 if "alert_tags" in df.columns:
     df["alerts"] = df["alert_tags"].map(_tags_str)
 # Full taxonomy breadcrumb (macro › sector › broad-industry › industry), repeated tiers collapsed.
@@ -262,20 +232,60 @@ _COL_CFG = {
 }
 
 
-def cat_filter_bar(d, key, cols=("sector", "cap_tag", "industry")):
-    """Multiselect 'pick from a list' filters for categorical columns. Returns the
-    filtered frame."""
-    avail = [c for c in cols if c in d.columns]
-    if not avail:
-        return d
-    boxes = st.columns(len(avail))
-    out = d
-    for c, box in zip(avail, boxes):
-        opts = sorted(str(x) for x in d[c].dropna().unique())
-        sel = box.multiselect(c.replace("_", " ").title(), opts, key=f"flt_{key}_{c}")
-        if sel:
-            out = out[out[c].astype(str).isin(sel)]
+# taxonomy tiers, coarse -> deep, used by the cascading filter everywhere
+_TAX_TIERS = [("macro", "Broad sector"), ("sector", "Sector"),
+              ("industry", "Industry"), ("basic_industry", "Industry (deep)")]
+
+
+def taxonomy_filter(d, key, with_cap=True):
+    """One cascading hierarchy filter, reused on every page. The four taxonomy tiers
+    (broad sector › sector › industry › deep industry) mutually constrain each other, so
+    picking a deep grain like "Shipping" collapses — and auto-fills — the grains above it to
+    its parents. Returns the filtered frame."""
+    tiers = [(c, lbl) for c, lbl in _TAX_TIERS if c in d.columns]
+    has_cap = with_cap and "cap_tag" in d.columns
+    sel = {c: list(st.session_state.get(f"tax_{key}_{c}", [])) for c, _ in tiers}
+    cap_sel = list(st.session_state.get(f"tax_{key}_cap", [])) if has_cap else []
+
+    def _apply(exclude=None):
+        f = d
+        for c, _ in tiers:
+            if c != exclude and sel.get(c):
+                f = f[f[c].astype(str).isin(sel[c])]
+        if has_cap and exclude != "cap_tag" and cap_sel:
+            f = f[f["cap_tag"].astype(str).isin(cap_sel)]
+        return f
+
+    # auto-fill ancestors: when a deeper tier is chosen and a higher tier is still empty but
+    # now constrained to a single value, pre-seed it (must happen before the widgets render).
+    for i, (c, _) in enumerate(tiers):
+        kc = f"tax_{key}_{c}"
+        if not st.session_state.get(kc) and any(sel.get(lc) for lc, _ in tiers[i + 1:]):
+            vals = sorted(_apply(exclude=c)[c].dropna().astype(str).unique())
+            if len(vals) == 1:
+                st.session_state[kc] = vals
+                sel[c] = vals
+
+    boxes = st.columns(len(tiers) + (1 if has_cap else 0))
+    for (c, lbl), box in zip(tiers, boxes):
+        opts = sorted(_apply(exclude=c)[c].dropna().astype(str).unique())
+        box.multiselect(lbl, opts, key=f"tax_{key}_{c}")
+    if has_cap:
+        capopts = sorted(_apply(exclude="cap_tag")["cap_tag"].dropna().astype(str).unique())
+        boxes[-1].multiselect("Cap tier", capopts, key=f"tax_{key}_cap")
+
+    out = _apply()
+    if any(sel.get(c) for c, _ in tiers):   # show the inferred full path(s)
+        paths = (out[[c for c, _ in tiers]].astype(str).drop_duplicates()
+                 .apply(lambda r: " › ".join(dict.fromkeys(r)), axis=1).tolist())
+        if 0 < len(paths) <= 6:
+            st.caption("Path: " + "   ·   ".join(sorted(set(paths))))
     return out
+
+
+def cat_filter_bar(d, key, cols=("sector", "cap_tag", "industry")):
+    """Back-compat shim — the cascading taxonomy filter now does this job everywhere."""
+    return taxonomy_filter(d, key)
 
 
 def clickable_table(stage_df, key, cols, sort_col="market_cap_cr", height=520, on_click=True):
@@ -550,14 +560,10 @@ def page_sector():
     asof = _asof(df)
     _freshness_banner(asof)
 
-    c1, c2 = st.columns([1, 2])
-    low_pct = c1.slider("“Near 52-week low” band (±%)", 1.0, 20.0, 5.0, 0.5,
+    low_pct = st.slider("“Near 52-week low” band (±%)", 1.0, 20.0, 5.0, 0.5,
                         help="A stock gets the green tag when its price is within this band "
                              "of its 52-week low.")
-    all_sectors = sorted(df["sector"].dropna().unique())
-    picked = c2.multiselect("Show sectors (blank = all)", all_sectors, default=[])
-
-    d = df.copy()
+    d = taxonomy_filter(df.copy(), key="sector")
     d["price_n"] = pd.to_numeric(d.get("price"), errors="coerce")
     d["low_n"] = pd.to_numeric(d.get("low_52w_calc"), errors="coerce")
     d["pct_from_low"] = ((d["price_n"] / d["low_n"] - 1) * 100).round(2)
@@ -565,8 +571,6 @@ def page_sector():
     d["near_low"] = (d["low_n"].gt(0) & d["price_n"].le(d["low_n"] * (1 + band))
                      & d["price_n"].ge(d["low_n"] * (1 - band)))
 
-    if picked:
-        d = d[d["sector"].isin(picked)]
     tiers = [c for c in _TIER_COLS if c in d.columns] or ["sector"]
     st.caption(f"Full taxonomy ({' › '.join(c.replace('basic_industry','industry') for c in tiers)}) "
                "— top-5 market-cap leaders at the deepest level, so like compares with like. "
@@ -580,14 +584,10 @@ def page_lows():
     asof = _asof(df)
     _freshness_banner(asof)
 
-    c1, c2 = st.columns([1, 2])
-    band_pct = c1.slider("“At 52-week low” band (±%)", 0.5, 15.0, 2.0, 0.5,
+    band_pct = st.slider("“At 52-week low” band (±%)", 0.5, 15.0, 2.0, 0.5,
                          help="A stock is flagged when its price is within this % of its "
                               "52-week low (0.5% ≈ sitting right on the low).")
-    all_sectors = sorted(df["sector"].dropna().unique())
-    picked = c2.multiselect("Limit to sectors (blank = all)", all_sectors, default=[])
-
-    d = df.copy()
+    d = taxonomy_filter(df.copy(), key="lows")
     d["price_n"] = pd.to_numeric(d.get("price"), errors="coerce")
     d["low_n"] = pd.to_numeric(d.get("low_52w_calc"), errors="coerce")
     d["pct_from_low"] = ((d["price_n"] / d["low_n"] - 1) * 100).round(2)
@@ -595,8 +595,6 @@ def page_lows():
     at_low = d[d["low_n"].gt(0)
                & d["price_n"].le(d["low_n"] * (1 + band))
                & d["price_n"].ge(d["low_n"] * (1 - band))]
-    if picked:
-        at_low = at_low[at_low["sector"].isin(picked)]
     at_low = at_low.sort_values("pct_from_low").reset_index(drop=True)   # closest to low first
 
     st.caption(f"🟢 **{len(at_low):,}** stocks are within ±{band_pct:g}% of their 52-week low"
@@ -694,22 +692,23 @@ def page_refresh():
     repo, token, pw = _gh_cfg()
     rep = load_report()
 
-    with st.expander("ℹ️ What does each button pull? (OHLCV vs fundamentals)"):
+    with st.expander("ℹ️ How the data refreshes"):
         st.markdown(
-            "- **Refresh price data / Retry missing → OHLCV only** — daily open/high/low/close/"
-            "volume, and everything derived from it (momentum, 52-week high/low). These buttons "
-            "**reuse the cached fundamentals** (they re-pull only entries older than 7 days).\n"
-            "- **Refresh price data** also **refreshes the stock universe** first (Angel One + "
-            "Upstox public lists), so newly-listed IPOs get added and delistings removed.\n"
-            "- **Refresh fundamentals → market cap · shares · sector · industry.** These come from "
-            "a separate, slow per-stock call (Yahoo `.info`), cached ~weekly. So **market cap and "
-            "sector are *fundamentals* data**, not part of the price pull — refresh them here when "
-            "they look stale.")
+            "- **Refresh data (manual)** → pulls the latest OHLCV for the whole universe and "
+            "everything derived from it (momentum, 52-week + all-time high/low). It also "
+            "**refreshes the universe** (Angel One + Upstox lists) so new IPOs are added / "
+            "delistings removed, **scrapes screener.in for any brand-new listings'** sector, and "
+            "tops up shares for symbols older than 7 days. Fast (~5–10 min).\n"
+            "- **Retry missing** → re-pulls only the symbols missing from the last snapshot.\n"
+            "- **Shares / market cap** → refreshed for the *whole* universe **automatically every "
+            "Saturday** (a slow ~15–20 min Yahoo `.info` pull, kept off the daily path). Shares "
+            "change only on corp actions, so weekly is plenty; results land in the box below.\n"
+            "- **Sector / industry** comes entirely from screener.in now (no Yahoo, no toggle).")
 
     if not token:
-        st.info("🔄 Data auto-refreshes every weekday at **18:00 IST** via GitHub Actions "
-                "(runs on GitHub, needs no machine of yours). Manual controls appear here "
-                "once a GitHub token is configured in Streamlit secrets — see DEPLOY.md.")
+        st.info("🔄 **Price data** refreshes manually here (needs a GitHub token in Streamlit "
+                "secrets — see DEPLOY.md). **Shares / market cap** refresh automatically every "
+                "**Saturday 08:00 IST** via GitHub Actions, no machine of yours needed.")
         _report_summary(rep)
         return
 
@@ -762,11 +761,12 @@ def page_refresh():
     st.subheader("Price data (OHLCV)")
     daily_disabled = (not unlocked) or in_progress or cooling
     b1, b2 = st.columns(2)
-    if b1.button("🔄 Refresh price data", width="stretch", disabled=daily_disabled,
-                 help="Pull the latest OHLCV for the whole universe (fundamentals reused from "
-                      "cache). Runs on GitHub Actions; the dashboard auto-updates in ~a few min. "
-                      f"Re-runnable, but rate-limited to one run per {COOLDOWN_MIN} min."):
-        _fire("daily", "Refresh price data")
+    if b1.button("🔄 Refresh data", width="stretch", disabled=daily_disabled,
+                 help="Pull the latest OHLCV for the whole universe, refresh the universe, scrape "
+                      "sectors for any new listings, and top up shares older than 7 days. Runs on "
+                      "GitHub Actions; the dashboard auto-updates in ~a few min. "
+                      f"Rate-limited to one run per {COOLDOWN_MIN} min."):
+        _fire("daily", "Refresh data")
     if in_progress:
         b1.caption("A run is in progress.")
     elif cooling:
@@ -783,13 +783,11 @@ def page_refresh():
     _notif_box("log_price", "Price-data messages")
 
     st.divider()
-    # ── Fundamentals ───────────────────────────────────────────────────────────
-    st.subheader("Fundamentals (market cap · shares · sector)")
-    st.caption("Slow-changing; cached ~weekly. Only run this when you want to force a full "
-               "re-pull — it re-fetches every symbol's fundamentals (~15–20 min).")
-    if st.button("🧮 Refresh fundamentals now", disabled=(not unlocked) or in_progress):
-        _fire("fundamentals", "Refresh fundamentals")
-    _notif_box("log_fund", "Fundamentals messages")
+    # ── Fundamentals (automatic Saturday job) ───────────────────────────────────
+    st.subheader("Fundamentals (market cap · shares)")
+    st.caption("🗓️ Refreshes **automatically every Saturday (08:00 IST)** for the whole "
+               "universe — no button needed. Latest run's result below.")
+    _notif_box("log_fund", "Fundamentals messages (auto / Saturday)")
 
     st.divider()
     st.subheader("Last run — coverage")

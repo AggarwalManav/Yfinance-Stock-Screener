@@ -3,15 +3,16 @@
 Fully cloud-deployable. No Mac, no India IP. Free infra only.
 
 ```
-GitHub Actions (US runner)         GitHub repo            Streamlit Community Cloud
-─ daily 18:00 IST cron       ──▶   data/*.parquet   ──▶   always-on PUBLIC URL  ◀── anyone
-─ python run_daily.py              (~250 KB, auto-      (view-only; refresh buttons
-─ commit + push snapshot            redeploys on push)   auto-hidden on cloud)
+GitHub Actions (US runner)             GitHub repo            Streamlit Community Cloud
+─ price pull: MANUAL (button)    ──▶   data/*.parquet   ──▶   always-on PUBLIC URL  ◀── anyone
+─ shares/mcap: auto SAT 08:00 IST      (~1 MB, auto-        (view-only; refresh buttons
+─ sector: scraped for new listings      redeploys on push)   auto-hidden on cloud)
 ```
 
-Why this works where v1 couldn't: **v1 scraped NSE/Screener, which geoblock non-India IPs**
-→ pull only ran on Manav's Mac. **v2 pulls from Yahoo Finance (yfinance), reachable from any
-cloud IP** → the producer runs on GitHub's free runners. The Mac is out of the loop.
+Why this works where v1 couldn't: **v1 scraped NSE, which geoblocks non-India IPs** → the pull
+only ran on Manav's Mac. **v2 pulls prices from Yahoo (yfinance) and sector/industry from
+screener.in — both reachable from GitHub's US runners** (screener.in has no bot wall), so the
+producer runs entirely on GitHub. The Mac is out of the loop.
 
 ## One-time setup
 
@@ -23,11 +24,14 @@ gh repo create nse-screener-v2 --private --source . --push   # or create on gith
 ```
 The included data snapshot is committed so the dashboard has data on first deploy.
 
-### 2. Producer runs itself
-`.github/workflows/daily.yml` is already wired:
-- Cron `30 12 * * 1-5` (18:00 IST, Mon–Fri) + a manual **Run workflow** button.
-- Uses the built-in `GITHUB_TOKEN` (no secrets to set) with `contents: write` to commit the
-  fresh snapshot back. Nothing to configure — it's live the moment the repo exists.
+### 2. Producers run themselves
+Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `contents: write`:
+- **`daily.yml` — price pull, MANUAL.** `workflow_dispatch` only (dashboard button or Actions →
+  Run workflow). Pulls OHLCV, refreshes the universe, scrapes screener.in for any new-listing
+  sectors, and tops up shares older than 7 days. Fast (~5–10 min).
+- **`weekly-fundamentals.yml` — shares/market cap, AUTOMATIC.** Cron `30 2 * * 6` (Sat 08:00 IST)
+  + manual trigger. Full ~15–20 min Yahoo `.info` re-pull for the whole universe; its result shows
+  in the dashboard's Fundamentals box.
 - First run: Actions tab → **daily-producer** → **Run workflow** to populate immediately.
 
 ### 3. Deploy the dashboard (Streamlit Community Cloud)
@@ -38,27 +42,27 @@ The included data snapshot is committed so the dashboard has data on first deplo
 
 ## Dashboard views (sidebar radio)
 - **📊 Screener** — the staged momentum/volume funnel (unchanged behaviour).
-- **🏢 Sector analysis** — grouped **Sector → Industry → top-5 by market cap**, each near-52w-low
-  stock carrying a green tag. Nothing else on the page (leaders map).
-- **🔄 Data refresh** — trigger the producer and see coverage counts (below).
-- Tables are native `st.dataframe` (click a row to open a stock's detail page) with a
-  **multiselect filter bar** (sector / cap-tier / industry) above each one.
+- **🏢 Sector analysis** — the **full numbered taxonomy tree** (broad sector › sector › industry ›
+  deep industry), top-5 by market cap at the deepest tier so like compares with like; near-52w-low
+  stocks carry a green tag.
+- **📉 52-week lows** — stocks sitting on their 52-week low.
+- **🔄 Data refresh** — trigger the price pull and see coverage counts (below).
+- Every view has a **cascading taxonomy filter**: pick any tier and the others constrain to match;
+  pick a deep grain (e.g. *Shipping*) and the grains above it auto-fill to its parents.
+- Sector/industry comes **entirely from screener.in** (India-correct, 4-tier) — no Yahoo, no toggle.
+- Tables are native `st.dataframe`; click a row to open a stock's detail page (which shows 52-week
+  **and** all-time high/low, % above each low, and clickable same-tier rivals).
 
 ## How refresh works
-- **Automatic:** the GitHub Actions cron (18:00 IST, Mon–Fri) pulls fresh data, commits it,
-  and Streamlit auto-redeploys. No machine of yours is involved.
-- **Manual, from GitHub (zero setup):** Actions tab → **daily-producer** → **Run workflow**
-  (pick a **mode**: `daily` / `recover` / `fundamentals`).
-- **Manual, from the dashboard's 🔄 Data-refresh view (optional):** three buttons, all firing the
-  same workflow via the GitHub API — entirely on GitHub, no local machine:
-  - **Refresh price data** (`daily`) — OHLCV for the whole universe; re-runnable, but
-    *rate-limited to one run per 10 minutes* (and disabled while a run is in progress) so rapid
-    clicks can't trigger Yahoo rate-limiting. Pulls the latest available Yahoo data — a complete
-    EOD snapshot after close, or a delayed/partial intraday snapshot if run during market hours.
-  - **Retry missing records** (`recover`) — re-pulls only the symbols missing from the last
-    snapshot and splices them in.
-  - **Refresh fundamentals** (`fundamentals`) — forces a full market-cap/shares/sector re-pull.
-  Buttons appear only when a token is configured (below); otherwise the view is a read-only notice.
+- **Price data — manual.** Dashboard 🔄 **Refresh data** button (or Actions → daily-producer → Run
+  workflow). *Rate-limited to one run per 10 minutes* and disabled while a run is in progress so
+  rapid clicks can't trigger Yahoo rate-limiting. **Retry missing records** (`recover`) re-pulls
+  only the symbols missing from the last snapshot. Buttons appear only when a token is configured
+  (below); otherwise the view is a read-only notice.
+- **Shares / market cap — automatic, every Saturday.** Runs on cron, no button; result lands in the
+  dashboard's Fundamentals box. Market cap = daily price × shares, so it's current every price pull.
+- **Sector/industry — automatic.** The daily price pull scrapes screener.in for any brand-new
+  listing; existing classifications are reused from the committed map.
 - **Coverage counts** (OHLCV X/2564, market cap, sector, full-history, missing list) come from
   `data/run_report.json`, which the producer commits each run. **Live run status** (in-progress /
   succeeded / failed) is polled from GitHub; the *counts* update a few minutes later, once the run
@@ -90,8 +94,9 @@ streamlit run dashboard/app.py       # view locally
 ```
 
 ## Known limitations (honest)
-- ~10% of symbols miss fundamentals on Yahoo (renames/demergers: ZOMATO→ETERNAL, TATAMOTORS).
-  They still get price/momentum from history; market-cap-dependent stages may drop them.
+- Some symbols miss **shares/market cap** on Yahoo (renames/demergers: ZOMATO→ETERNAL). They still
+  get price/momentum from history; market-cap-dependent stages may drop them. Sector/industry is
+  independent of this now (screener.in), so classification coverage is ~99.9%.
 - Corporate-actions ledger (`corp_actions.parquet`) + events report are **not produced yet** —
   the dashboard's Events tab degrades cleanly (shows "none recorded"). Splits/bonuses are
   silently price-adjusted (`auto_adjust=True`) but not surfaced as events. Follow-up work.

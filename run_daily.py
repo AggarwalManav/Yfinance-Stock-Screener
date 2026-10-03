@@ -20,7 +20,26 @@ from datetime import datetime, timezone
 import pandas as pd
 
 import config
-from pipeline import fetch, build, universe
+from pipeline import fetch, build, universe, screener_sectors
+
+
+def _scrape_missing_sectors(syms):
+    """Scrape screener.in for ONLY the symbols not yet in the committed classification map
+    (new listings). On a normal day that's zero; an IPO day is a handful — seconds. Best-effort:
+    screener being unreachable from the runner just leaves those symbols 'Unknown' until next
+    run, never fails the pull. Returns (n_scraped, n_classified)."""
+    try:
+        have = set(screener_sectors._load_existing())
+        missing = [s for s in syms if s not in have]
+        if not missing:
+            print("[sectors] all symbols already classified — nothing to scrape", flush=True)
+            return 0, 0
+        print(f"[sectors] scraping {len(missing)} new/missing symbol(s) from screener.in", flush=True)
+        summary = screener_sectors.refresh(missing)
+        return summary.get("fetched", 0), summary.get("classified", 0)
+    except Exception as e:
+        print(f"[sectors] scrape skipped ({type(e).__name__}: {str(e)[:60]})", flush=True)
+        return 0, 0
 
 
 def _write_report(df, universe_syms, mode, duration_s, extra=None):
@@ -151,20 +170,27 @@ def main(mode="daily", limit=None):
                      "summary": (f"Retry-missing: added OHLCV for {len(hist_new)} of "
                                  f"{len(missing)} missing symbols; snapshot now {len(df)} rows.")}
     else:
-        # daily (OHLCV + cached fundamentals) or fundamentals (force full fundamentals re-pull)
+        # daily  : OHLCV pull + scrape sectors for new listings + TTL-cached shares
+        # fundamentals (Saturday job): force a full shares/market-cap re-pull for EVERY symbol
         hist = fetch.history(syms)
         print(f"[hist] got OHLCV for {len(hist)}/{len(syms)} symbols")
+        sec_scraped = sec_class = 0
+        if mode == "daily":
+            # scrape only the symbols screener hasn't classified yet (new listings)
+            sec_scraped, sec_class = _scrape_missing_sectors(list(hist.keys()))
         fund = fetch.fundamentals(list(hist.keys()), ttl_days=0 if mode == "fundamentals" else None)
         df = build.build_and_save(hist, fund)
         mc_n = int(pd.to_numeric(df.get("market_cap_cr"), errors="coerce").notna().sum())
         sec_n = int((df["sector"] != "Unknown").sum())
         if mode == "fundamentals":
             extra = {"added_type": "fundamentals", "refetched": len(fund),
-                     "summary": (f"Fundamentals: re-pulled for {len(fund)} symbols "
-                                 f"(market cap {mc_n}, sector {sec_n}).")}
+                     "summary": (f"Weekly (Saturday) shares/market-cap refresh — re-pulled all "
+                                 f"{len(fund)} symbols (market cap {mc_n}, sector {sec_n}).")}
         else:
             s = (f"Daily: OHLCV for {len(hist)}/{len(syms)} · market cap {mc_n} · "
                  f"sector {sec_n} · full 52w-history {int(df['full_history'].sum())}.")
+            if sec_scraped:
+                s += f" Scraped {sec_scraped} new symbol(s) for sector ({sec_class} classified)."
             extra = {"added_type": "OHLCV"}
             if uni_info and uni_info.get("written"):
                 extra["universe_delta"] = {"total": uni_info["total"],

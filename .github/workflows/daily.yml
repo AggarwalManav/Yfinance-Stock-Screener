@@ -5,21 +5,23 @@ name: daily-producer
 # dependency. Streamlit Community Cloud auto-redeploys the dashboard on the resulting push.
 
 on:
-  schedule:
-    - cron: "30 12 * * 1-5"   # 12:30 UTC = 18:00 IST, Mon-Fri (after NSE close + EOD settle)
-  workflow_dispatch:           # manual trigger (Run workflow button + the dashboard's Refresh tab)
+  # Price pull is MANUAL (dashboard "Refresh data" button / Run workflow). It pulls OHLCV,
+  # scrapes screener.in for any new-listing sectors, and refreshes shares on a 7-day TTL.
+  # Shares/market-cap for the whole universe refresh automatically on Saturdays — see
+  # weekly-fundamentals.yml.
+  workflow_dispatch:
     inputs:
       mode:
-        description: "daily = OHLCV pull · recover = retry missing · fundamentals = force fundamentals re-pull"
+        description: "daily = OHLCV pull (+ new-listing sectors + TTL shares) · recover = retry missing"
         type: choice
         default: daily
-        options: [daily, recover, fundamentals]
+        options: [daily, recover]
 
 permissions:
   contents: write              # allow the job to commit the snapshot back
 
 concurrency:
-  group: daily-producer        # never overlap two runs
+  group: data-producer         # shared with weekly-fundamentals.yml so runs never overlap
   cancel-in-progress: false
 
 jobs:

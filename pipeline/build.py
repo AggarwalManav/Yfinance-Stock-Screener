@@ -126,18 +126,15 @@ def _apply_taxonomy(df):
                    else "").astype(object)
         df[col] = df[col].fillna("")
 
-    # default display taxonomy = screener where present, else Yahoo fallback (new IPOs etc.).
-    # Breadcrumb reads Sector › Broad Industry › Industry: group by the mid-granular Broad
-    # Industry, keep the most granular Industry as basic_industry for the stock detail page.
-    df["sector"] = df["scr_sector"].where(df["scr_sector"].astype(bool), df["yf_sector"])
-    df["industry"] = df["scr_broad_industry"].where(df["scr_broad_industry"].astype(bool),
-                                                    df["yf_industry"])
-    df["basic_industry"] = df["scr_industry"].where(df["scr_industry"].astype(bool),
-                                                    df["industry"])
-    df["sector"] = df["sector"].replace("", "Unknown").fillna("Unknown")
-    df["industry"] = df["industry"].replace("", "Unknown").fillna("Unknown")
-    df["basic_industry"] = df["basic_industry"].replace("", "Unknown").fillna("Unknown")
-    df["macro"] = df["scr_broad_sector"].where(df["scr_broad_sector"].astype(bool), df["sector"])
+    # Display taxonomy comes ONLY from screener.in — the single source of truth for Indian
+    # sector/industry (no Yahoo fallback; the toggle is gone). A symbol screener hasn't
+    # classified yet reads "Unknown" and self-heals on the next daily run (which scrapes any
+    # missing symbol). Yahoo's yf_sector/yf_industry are kept purely for reference/debugging.
+    # Breadcrumb: Broad Sector (macro) › Sector › Broad Industry (industry) › Industry (basic).
+    df["macro"] = df["scr_broad_sector"].replace("", "Unknown").fillna("Unknown")
+    df["sector"] = df["scr_sector"].replace("", "Unknown").fillna("Unknown")
+    df["industry"] = df["scr_broad_industry"].replace("", "Unknown").fillna("Unknown")
+    df["basic_industry"] = df["scr_industry"].replace("", "Unknown").fillna("Unknown")
     df["sector_code"] = df["sector"].map(_slug)
     return df
 
