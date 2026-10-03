@@ -33,7 +33,10 @@ def _write_report(df, universe_syms, mode, duration_s, extra=None):
         "mode": mode,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "duration_min": round(duration_s / 60, 1),
-        "asof": (df["asof"].max() if "asof" in df.columns and not df.empty else None),
+        # dominant (modal) session, not max: a handful of symbols can carry a stray later
+        # bar (e.g. a holiday tick) that would otherwise misreport the whole snapshot's vintage.
+        "asof": (str(df["asof"].value_counts().idxmax())
+                 if "asof" in df.columns and not df.empty else None),
         "universe": len(universe_syms),
         "rows": int(len(df)),
         "history_retrieved": len(present),

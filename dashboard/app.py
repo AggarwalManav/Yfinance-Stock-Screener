@@ -117,6 +117,14 @@ def _gh_recent_runs(repo, token, n=8):
     return out
 
 
+def _asof(df):
+    """Dominant (modal) session date — the vintage most of the universe shares. Robust to a
+    few symbols carrying a stray later bar (e.g. a holiday tick) that `.max()` would surface."""
+    if "asof" not in df.columns or df.empty:
+        return "?"
+    return str(df["asof"].value_counts().idxmax())
+
+
 def _freshness_banner(asof):
     """Calm freshness signal every viewer sees. Green when the snapshot is the latest
     trading day, amber when the daily update looks stale. Business-day aware."""
@@ -340,7 +348,7 @@ def run_pipeline(d, min_up, lookback, vol_mult, mcap_min):
 
 def page_screener():
     st.title("NSE Momentum Screener — staged pipeline")
-    asof = df["asof"].max() if "asof" in df.columns else "?"
+    asof = _asof(df)
     st.caption(f"as of {asof} · {len(df):,} equities · "
                f"{df['sector_code'].nunique()} sector groups")
     _freshness_banner(asof)
@@ -422,7 +430,7 @@ def _render_top5(ind_df, key):
 
 def page_sector():
     st.title("Sector leaders — top 5 by market cap")
-    asof = df["asof"].max() if "asof" in df.columns else "?"
+    asof = _asof(df)
     _freshness_banner(asof)
 
     c1, c2 = st.columns([1, 2])
@@ -464,7 +472,7 @@ def page_sector():
 # ------------------------------------------------------------ 52-week lows
 def page_lows():
     st.title("At 52-week low")
-    asof = df["asof"].max() if "asof" in df.columns else "?"
+    asof = _asof(df)
     _freshness_banner(asof)
 
     c1, c2 = st.columns([1, 2])
@@ -519,15 +527,20 @@ def page_lows():
 
 
 # ------------------------------------------------------------ Data refresh
+def _market_closed_banner(rep):
+    """Prominent 'markets closed' notice (weekend / exchange holiday / pre-open) — shown at
+    the top of the refresh page so it's the first thing seen when a run was a no-op."""
+    if rep and rep.get("market_closed"):
+        st.info(f"🛑 **Markets closed today** — no new NSE session. Showing the last "
+                f"trading day (**{rep.get('last_session') or rep.get('asof')}**); the "
+                f"snapshot was left unchanged. (Weekends / exchange holidays don't trade.)")
+
+
 def _report_summary(rep):
     if not rep:
         st.info("No run report yet — it appears after the first run of the new producer "
                 "commits `data/run_report.json` (trigger a refresh below).")
         return
-    if rep.get("market_closed"):
-        st.info(f"🛑 **Markets closed today** — no new NSE session. Showing the last "
-                f"trading day (**{rep.get('last_session') or rep.get('asof')}**); the "
-                f"snapshot was left unchanged. (Weekends / exchange holidays don't trade.)")
     u = rep.get("universe", 0)
     u = (u.get("total", 0) if isinstance(u, dict) else u) or 1   # tolerate legacy dict-typed field
     st.caption(f"Last **{rep.get('mode')}** run · generated {rep.get('generated_at_utc')} "
@@ -542,8 +555,11 @@ def _report_summary(rep):
                f"· small {tiers.get('small',0)}")
     miss = rep.get("missing_symbols", [])
     if miss:
-        with st.expander(f"⚠️ {len(miss)} symbols missing (delisted/renamed or dropped) — "
-                         "use “Retry missing records”"):
+        with st.expander(f"⚠️ {len(miss)} symbols with no Yahoo data — recent IPOs Yahoo "
+                         "hasn't backfilled yet, or renamed/delisted tickers"):
+            st.caption("yfinance reports “may be delisted” for anything it has no history "
+                       "for — that includes brand-new listings. “Retry missing records” "
+                       "re-attempts them; new listings resolve once Yahoo adds coverage.")
             st.write(", ".join(miss[:400]) + (" …" if len(miss) > 400 else ""))
 
 
@@ -581,6 +597,7 @@ def page_refresh():
     st.title("Data refresh")
     repo, token, pw = _gh_cfg()
     rep = load_report()
+    _market_closed_banner(rep)
 
     with st.expander("ℹ️ What does each button pull? (OHLCV vs fundamentals)"):
         st.markdown(
