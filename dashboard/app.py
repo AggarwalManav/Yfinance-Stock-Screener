@@ -190,10 +190,21 @@ df = _apply_classification(df, _clf)
 
 if "alert_tags" in df.columns:
     df["alerts"] = df["alert_tags"].map(_tags_str)
-# Sector › Industry › Basic-industry breadcrumb (the hierarchy the user asked to surface).
-if {"sector", "industry", "basic_industry"}.issubset(df.columns):
-    df["hierarchy"] = (df["sector"].astype(str) + " › " + df["industry"].astype(str)
-                       + " › " + df["basic_industry"].astype(str))
+# Full taxonomy breadcrumb (macro › sector › broad-industry › industry), repeated tiers collapsed.
+_TIER_COLS = [c for c in ("macro", "sector", "industry", "basic_industry") if c in df.columns]
+
+
+def _collapsed_chain(row):
+    out = []
+    for c in _TIER_COLS:
+        v = str(row[c])
+        if v and v != "nan" and (not out or out[-1] != v):
+            out.append(v)
+    return out
+
+
+if _TIER_COLS:
+    df["hierarchy"] = df[_TIER_COLS].apply(lambda r: " › ".join(_collapsed_chain(r)), axis=1)
 
 st.session_state.setdefault("detail_symbol", None)
 st.session_state.setdefault("nonce", 0)   # bumped on Back -> clears table selections
@@ -466,8 +477,37 @@ def _render_top5(ind_df, key):
         open_detail(symbols[rows[0]])
 
 
+def _render_tier(d, tiers, prefix, parent_val, counter):
+    """Recursively render the numbered classification tree down to the deepest tier, where
+    leaders are compared like-with-like (airlines vs airlines, not all of transport). A tier
+    whose value just repeats its parent (e.g. macro Services → sector Services) is collapsed so
+    the numbering stays tight — 1 Services → 1.1 Transport Services → 1.1.1 Airline → stocks."""
+    col = tiers[0]
+    order = (d.groupby(col)["market_cap_cr"].sum()
+             .sort_values(ascending=False, na_position="last").index.tolist())
+    n = 0
+    for val in order:
+        g = d[d[col] == val]
+        if val == parent_val and len(tiers) > 1:      # repeated tier -> collapse, keep numbering
+            _render_tier(g, tiers[1:], prefix, val, counter)
+            continue
+        n += 1
+        num = f"{prefix}{n}"
+        depth = num.count(".")
+        if len(tiers) == 1:                           # leaf -> the stock leaderboard
+            near = int(g["near_low"].sum())
+            st.markdown(f"**{num}. {val}**" + (f"  ·  🟢 {near} near 52w low" if near else ""))
+            _render_top5(g, key=f"sec5_{counter[0]}")
+            counter[0] += 1
+        else:
+            head = f"{num}. {val}"
+            (st.header if depth == 0 else st.subheader if depth == 1
+             else lambda x: st.markdown(f"#### {x}"))(head)
+            _render_tier(g, tiers[1:], prefix=f"{num}.", parent_val=val, counter=counter)
+
+
 def page_sector():
-    st.title("Sector leaders — top 5 by market cap")
+    st.title("Sector leaders — full hierarchy")
     asof = _asof(df)
     _freshness_banner(asof)
 
@@ -486,25 +526,13 @@ def page_sector():
     d["near_low"] = (d["low_n"].gt(0) & d["price_n"].le(d["low_n"] * (1 + band))
                      & d["price_n"].ge(d["low_n"] * (1 - band)))
 
-    sectors = picked or all_sectors
-    # order sectors, then industries within, by total market cap (biggest first)
-    sec_order = (d[d["sector"].isin(sectors)].groupby("sector")["market_cap_cr"].sum()
-                 .sort_values(ascending=False).index.tolist())
-    st.caption(f"{len(sec_order)} sectors · top-5 market-cap stocks per industry. "
-               "🟢 green tag = trading near its 52-week low · click any row to open its page.")
-
-    tbl = 0
-    for sector in sec_order:
-        sec_df = d[d["sector"] == sector]
-        st.header(sector)
-        ind_order = (sec_df.groupby("industry")["market_cap_cr"].sum()
-                     .sort_values(ascending=False).index.tolist())
-        for ind in ind_order:
-            ind_df = sec_df[sec_df["industry"] == ind]
-            near = int(ind_df["near_low"].sum())
-            st.markdown(f"**{ind}**" + (f"  ·  🟢 {near} near 52w low" if near else ""))
-            _render_top5(ind_df, key=f"sec5_{tbl}")
-            tbl += 1
+    if picked:
+        d = d[d["sector"].isin(picked)]
+    tiers = [c for c in _TIER_COLS if c in d.columns] or ["sector"]
+    st.caption(f"Full taxonomy ({' › '.join(c.replace('basic_industry','industry') for c in tiers)}) "
+               "— top-5 market-cap leaders at the deepest level, so like compares with like. "
+               "🟢 green = near its 52-week low · click any row to open its page.")
+    _render_tier(d, tiers, prefix="", parent_val=None, counter=[0])
 
 
 # ------------------------------------------------------------ 52-week lows
