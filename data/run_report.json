@@ -1,7 +1,7 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-03T07:07:44+00:00",
-  "duration_min": 6.7,
+  "generated_at_utc": "2026-10-03T07:14:57+00:00",
+  "duration_min": 0.1,
   "asof": "2026-10-02",
   "universe": 2572,
   "rows": 2568,
@@ -21,12 +21,8 @@
     "ORIENTCABL",
     "RUNWALENTR"
   ],
-  "added_type": "OHLCV",
-  "universe_delta": {
-    "total": 2572,
-    "n_added": 0,
-    "n_removed": 0,
-    "added": []
-  },
-  "summary": "Daily: OHLCV for 2568/2572 \u00b7 market cap 2442 \u00b7 sector 2566 \u00b7 full 52w-history 2168. Universe refreshed: +0 new / -0 delisted (now 2572)."
+  "added_type": "none",
+  "market_closed": true,
+  "last_session": "2026-10-01",
+  "summary": "Market closed today (Saturday) \u2014 no new NSE session. Showing the last trading day (2026-10-01); snapshot unchanged."
 }
