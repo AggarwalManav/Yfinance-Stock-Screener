@@ -1,8 +1,8 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-03T07:14:57+00:00",
+  "generated_at_utc": "2026-10-03T07:28:17+00:00",
   "duration_min": 0.1,
-  "asof": "2026-10-02",
+  "asof": "2026-10-01",
   "universe": 2572,
   "rows": 2568,
   "history_retrieved": 2568,
