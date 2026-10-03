@@ -237,6 +237,14 @@ _TAX_TIERS = [("macro", "Broad sector"), ("sector", "Sector"),
               ("industry", "Industry"), ("basic_industry", "Industry (deep)")]
 
 
+def _clear_tax(key, cols):
+    """Reset every taxonomy/cap selection for one filter. Runs as a button on_click (the
+    sanctioned place to mutate widget-keyed session_state), so the widgets rebuild empty."""
+    for c in cols:
+        st.session_state.pop(f"tax_{key}_{c}", None)
+    st.session_state.pop(f"tax_{key}_cap", None)
+
+
 def taxonomy_filter(d, key, with_cap=True):
     """One cascading hierarchy filter, reused on every page. The four taxonomy tiers
     (broad sector › sector › industry › deep industry) mutually constrain each other, so
@@ -275,11 +283,17 @@ def taxonomy_filter(d, key, with_cap=True):
         boxes[-1].multiselect("Cap tier", capopts, key=f"tax_{key}_cap")
 
     out = _apply()
-    if any(sel.get(c) for c, _ in tiers):   # show the inferred full path(s)
+    active = any(sel.get(c) for c, _ in tiers) or bool(cap_sel)
+    if active:
+        # inferred full path(s)
         paths = (out[[c for c, _ in tiers]].astype(str).drop_duplicates()
                  .apply(lambda r: " › ".join(dict.fromkeys(r)), axis=1).tolist())
         if 0 < len(paths) <= 6:
             st.caption("Path: " + "   ·   ".join(sorted(set(paths))))
+        # reset every selection for this filter (on_click runs before the rerun, the only
+        # sanctioned place to clear widget-bound session_state so the widgets rebuild empty).
+        st.button("✕ Clear filters", key=f"tax_{key}_clear", on_click=_clear_tax,
+                  args=(key, [c for c, _ in tiers]))
     return out
 
 
