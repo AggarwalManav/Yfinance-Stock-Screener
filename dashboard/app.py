@@ -399,14 +399,30 @@ def render_detail(symbol):
         st.write(row.get("hierarchy", f"{row.get('sector')} › {row.get('industry')}"))
 
         st.subheader("Price range (split/bonus adjusted)")
-        pl52, pla = row.get("pct_from_low_52w"), row.get("pct_from_low_all")
-        st.write(f"**52-week** — High ₹{row.get('high_52w_calc'):,.2f} · "
-                 f"Low ₹{row.get('low_52w_calc'):,.2f}"
-                 + (f"  ·  **{pl52:+.1f}%** above 52w low" if pd.notna(pl52) else ""))
-        ha, la = row.get("high_all_calc"), row.get("low_all_calc")
-        if pd.notna(ha) and pd.notna(la):
-            st.write(f"**All-time** — High ₹{ha:,.2f} · Low ₹{la:,.2f}"
-                     + (f"  ·  **{pla:+.1f}%** above all-time low" if pd.notna(pla) else ""))
+        cur = row.get("price")
+
+        def _rng(level, price_v, date_v):
+            # % of current price vs this level: + when price is above (lows), - when below (highs)
+            if pd.notna(price_v) and pd.notna(cur) and price_v:
+                pct = (cur / price_v - 1) * 100
+                pct_s = f"{pct:+.1f}%"
+            else:
+                pct_s = "—"
+            return {"Level": level,
+                    "Price": f"₹{price_v:,.2f}" if pd.notna(price_v) else "—",
+                    "Date": (str(date_v)[:10] if pd.notna(date_v) else "—"),
+                    "Current vs": pct_s}
+
+        rows = [
+            _rng("52-week high", row.get("high_52w_calc"), row.get("high_52w_date")),
+            _rng("52-week low",  row.get("low_52w_calc"),  row.get("low_52w_date")),
+            _rng("All-time high", row.get("high_all_calc"), row.get("high_all_date")),
+            _rng("All-time low",  row.get("low_all_calc"),  row.get("low_all_date")),
+        ]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.caption(f"“Current vs” = how the current price (₹{cur:,.2f}) sits relative to each "
+                   "level: positive = above (e.g. above a low), negative = below (e.g. below a high)."
+                   if pd.notna(cur) else "")
         hd = row.get("history_days")
         if pd.notna(hd) and not row.get("full_history", True):
             st.info(f"⚠️ Short history: only {int(hd)} trading days "

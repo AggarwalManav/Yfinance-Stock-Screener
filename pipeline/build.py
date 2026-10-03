@@ -56,6 +56,9 @@ def _per_symbol(sym, h):
     low_52w = round(float(h52["low"].min()), 2)
     low_all = round(float(h["low"].min()), 2)
 
+    def _d(idx):   # Timestamp index label -> ISO date string (None on empty history)
+        return idx.date().isoformat() if n else None
+
     return {
         "symbol": sym,
         "asof": h.index[-1].date().isoformat(),
@@ -73,9 +76,13 @@ def _per_symbol(sym, h):
         "high_52w_calc": round(float(h52["high"].max()), 2),
         "low_52w_calc": low_52w,
         "pct_from_low_52w": round((price / low_52w - 1) * 100, 2) if low_52w else None,
+        "high_52w_date": _d(h52["high"].idxmax()) if n else None,
+        "low_52w_date": _d(h52["low"].idxmin()) if n else None,
         "high_all_calc": round(float(h["high"].max()), 2),
         "low_all_calc": low_all,
         "pct_from_low_all": round((price / low_all - 1) * 100, 2) if low_all else None,
+        "high_all_date": _d(h["high"].idxmax()) if n else None,
+        "low_all_date": _d(h["low"].idxmin()) if n else None,
         "history_days": n,
         "full_history": bool(n >= config.MIN_FULL_HISTORY_DAYS),
     }
