@@ -19,11 +19,47 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from streamlit_local_storage import LocalStorage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
 
 st.set_page_config(page_title="NSE Momentum Screener", layout="wide")
+
+# Per-viewer "interested" watchlist, persisted in THIS browser's localStorage (survives refresh;
+# private to each viewer — not shared across people viewing the same shared URL).
+_LS = LocalStorage()
+_INTERESTED_KEY = "nse_interested_v1"
+
+
+def _interested():
+    """The live interested set for this session, seeded once from the browser. We keep retrying
+    the read until the browser actually responds (getItem is None until the component mounts), so
+    a persisted list is never clobbered by the empty first-paint."""
+    if "interested" not in st.session_state:
+        st.session_state.interested = set()
+        st.session_state._int_loaded = False
+    if not st.session_state.get("_int_loaded"):
+        raw = _LS.getItem(_INTERESTED_KEY)
+        if raw is not None:
+            try:
+                st.session_state.interested = set(json.loads(raw))
+            except Exception:
+                st.session_state.interested = set()
+            st.session_state._int_loaded = True
+    return st.session_state.interested
+
+
+def toggle_interested(sym):
+    """Add/remove a symbol and write the whole set back to the browser. Runs as a button
+    on_click (before the rerun) so the label flips cleanly on the next paint."""
+    s = _interested()
+    s.discard(sym) if sym in s else s.add(sym)
+    _LS.setItem(_INTERESTED_KEY, json.dumps(sorted(s)), key="ls_interested_set")
+
+
+def _star(sym):
+    return "★" if sym in _interested() else ""
 
 _BADGE = {"IPO/NEW": "🟢", "SPLIT": "🟣", "BONUS": "🔵", "RIGHTS": "🟠",
           "DIVIDEND": "🟡", "DELISTED": "🔴", "INSUFFICIENT_HISTORY": "⚠️"}
@@ -211,6 +247,7 @@ _UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "cap_tag", "marke
                   "daily_volume", "weekly_avg_volume", "high_52w_calc", "low_52w_calc",
                   "pct_from_low_52w", "high_all_calc", "low_all_calc", "pct_from_low_all"]
 _COL_CFG = {
+    "★": st.column_config.TextColumn("★", width="small", help="In your interested list"),
     "company_name": st.column_config.TextColumn("Company"),
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
     "total_mcap_cr": st.column_config.NumberColumn("Sector Mkt Cap (Cr)", format="%.0f"),
@@ -313,10 +350,12 @@ def clickable_table(stage_df, key, cols, sort_col="market_cap_cr", height=520, o
     d = stage_df.sort_values(sort_col, ascending=False) if sort_col in stage_df.columns else stage_df
     d = d.reset_index(drop=True)
     shown = [c for c in cols if c in d.columns]
+    disp = d[shown].copy()
+    disp.insert(0, "★", d["symbol"].map(_star).values)   # interested marker, same row order
     if on_click:
-        st.caption("👆 Click any row to open that stock's detail page.")
+        st.caption("👆 Click any row to open that stock's detail page.  ★ = in your interested list.")
     ev = st.dataframe(
-        d[shown], key=f"{key}_{st.session_state.nonce}",
+        disp, key=f"{key}_{st.session_state.nonce}",
         on_select="rerun" if on_click else "ignore",
         selection_mode="single-row", width="stretch", hide_index=True,
         height=height, column_config=_COL_CFG,
@@ -349,6 +388,11 @@ def render_detail(symbol):
     st.caption(f"{row.get('hierarchy', row.get('sector'))}   ·   as of {row.get('asof')}")
     if row.get("alert_tags") is not None and len(row["alert_tags"]):
         st.warning("Alerts: " + _tags_str(row["alert_tags"]))
+
+    is_int = symbol in _interested()
+    st.button("✓ Added to interested — click to remove" if is_int else "☆ Add to interested",
+              key=f"int_{symbol}", type="secondary" if is_int else "primary",
+              on_click=toggle_interested, args=(symbol,))
 
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Price", f"₹{row['price']:,.2f}")
@@ -544,6 +588,7 @@ def _render_top5(ind_df, key):
                              "market_cap_cr": "Mkt Cap (Cr)",
                              "price": "Price", "low_52w_calc": "52w low",
                              "high_52w_calc": "52w high", "pct_from_low": "% above low"}))
+    show.insert(0, "★", t["symbol"].map(_star).values)
     sty = (show.style
            .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}", "52w low": "{:,.2f}",
                     "52w high": "{:,.2f}", "% above low": "{:+.2f}%"}, na_rep="—")
@@ -647,6 +692,7 @@ def page_lows():
                              "low_52w_calc": "52w low", "high_52w_calc": "52w high",
                              "pct_from_low": "% above low", "market_cap_cr": "Mkt Cap (Cr)",
                              "cap_tag": "Cap", "sector": "Sector"}))
+    show.insert(0, "★", t["symbol"].map(_star).values)
     sty = (show.style
            .format({"Price": "{:,.2f}", "52w low": "{:,.2f}", "52w high": "{:,.2f}",
                     "% above low": "{:+.2f}%", "Mkt Cap (Cr)": "{:,.0f}"}, na_rep="—")
@@ -829,6 +875,26 @@ def page_refresh():
     _report_summary(rep)
 
 
+# ------------------------------------------------------------ Interested
+def page_interested():
+    st.title("⭐ Interested")
+    ints = _interested()
+    st.caption("Your personal watchlist — saved in **this browser** (survives refresh; private to "
+               "you, not shared with other viewers of the link). Add or remove from any stock's "
+               "detail page.")
+    if not ints:
+        st.info("No stocks yet. Open any stock and click “☆ Add to interested”, or look for the "
+                "★ marker in the tables.")
+        return
+    present = df[df["symbol"].isin(ints)]
+    missing = sorted(ints - set(df["symbol"].astype(str)))
+    st.caption(f"**{len(present):,}** stock(s) in your list.")
+    clickable_table(present, key="interested", cols=_UNIVERSE_COLS)
+    if missing:
+        st.caption("Not in the current snapshot (kept, will reappear if re-listed): "
+                   + ", ".join(missing))
+
+
 # ============================================================ ROUTER
 if st.session_state.detail_symbol:
     render_detail(st.session_state.detail_symbol)
@@ -837,7 +903,7 @@ if st.session_state.detail_symbol:
 with st.sidebar:
     st.markdown("### View")
     page = st.radio("View", ["📊 Screener", "🏢 Sector analysis", "📉 52-week lows",
-                             "🔄 Data refresh"], label_visibility="collapsed")
+                             "⭐ Interested", "🔄 Data refresh"], label_visibility="collapsed")
     st.divider()
 
 if page == "📊 Screener":
@@ -846,5 +912,7 @@ elif page == "🏢 Sector analysis":
     page_sector()
 elif page == "📉 52-week lows":
     page_lows()
+elif page == "⭐ Interested":
+    page_interested()
 else:
     page_refresh()
