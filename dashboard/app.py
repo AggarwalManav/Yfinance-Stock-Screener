@@ -237,12 +237,11 @@ _TAX_TIERS = [("macro", "Broad sector"), ("sector", "Sector"),
               ("industry", "Industry"), ("basic_industry", "Industry (deep)")]
 
 
-def _clear_tax(key, cols):
-    """Reset every taxonomy/cap selection for one filter. Runs as a button on_click (the
-    sanctioned place to mutate widget-keyed session_state), so the widgets rebuild empty."""
-    for c in cols:
-        st.session_state.pop(f"tax_{key}_{c}", None)
-    st.session_state.pop(f"tax_{key}_cap", None)
+def _clear_tax(key):
+    """Reset every taxonomy/cap selection for one filter. Bumps the filter's nonce so the
+    multiselects are rebuilt under fresh keys and render empty — popping the keys alone leaves
+    the frontend-cached pills behind in the browser (effect clears but the tags linger)."""
+    st.session_state[f"tax_{key}_nonce"] = st.session_state.get(f"tax_{key}_nonce", 0) + 1
 
 
 def taxonomy_filter(d, key, with_cap=True):
@@ -252,8 +251,12 @@ def taxonomy_filter(d, key, with_cap=True):
     its parents. Returns the filtered frame."""
     tiers = [(c, lbl) for c, lbl in _TAX_TIERS if c in d.columns]
     has_cap = with_cap and "cap_tag" in d.columns
-    sel = {c: list(st.session_state.get(f"tax_{key}_{c}", [])) for c, _ in tiers}
-    cap_sel = list(st.session_state.get(f"tax_{key}_cap", [])) if has_cap else []
+    # nonce is baked into every widget key so "Clear filters" can rebuild them empty
+    n = st.session_state.get(f"tax_{key}_nonce", 0)
+    kcol = lambda c: f"tax_{key}_{c}_{n}"
+    kcap = f"tax_{key}_cap_{n}"
+    sel = {c: list(st.session_state.get(kcol(c), [])) for c, _ in tiers}
+    cap_sel = list(st.session_state.get(kcap, [])) if has_cap else []
 
     def _apply(exclude=None):
         f = d
@@ -267,7 +270,7 @@ def taxonomy_filter(d, key, with_cap=True):
     # auto-fill ancestors: when a deeper tier is chosen and a higher tier is still empty but
     # now constrained to a single value, pre-seed it (must happen before the widgets render).
     for i, (c, _) in enumerate(tiers):
-        kc = f"tax_{key}_{c}"
+        kc = kcol(c)
         if not st.session_state.get(kc) and any(sel.get(lc) for lc, _ in tiers[i + 1:]):
             vals = sorted(_apply(exclude=c)[c].dropna().astype(str).unique())
             if len(vals) == 1:
@@ -277,10 +280,10 @@ def taxonomy_filter(d, key, with_cap=True):
     boxes = st.columns(len(tiers) + (1 if has_cap else 0))
     for (c, lbl), box in zip(tiers, boxes):
         opts = sorted(_apply(exclude=c)[c].dropna().astype(str).unique())
-        box.multiselect(lbl, opts, key=f"tax_{key}_{c}")
+        box.multiselect(lbl, opts, key=kcol(c))
     if has_cap:
         capopts = sorted(_apply(exclude="cap_tag")["cap_tag"].dropna().astype(str).unique())
-        boxes[-1].multiselect("Cap tier", capopts, key=f"tax_{key}_cap")
+        boxes[-1].multiselect("Cap tier", capopts, key=kcap)
 
     out = _apply()
     active = any(sel.get(c) for c, _ in tiers) or bool(cap_sel)
@@ -293,7 +296,7 @@ def taxonomy_filter(d, key, with_cap=True):
         # reset every selection for this filter (on_click runs before the rerun, the only
         # sanctioned place to clear widget-bound session_state so the widgets rebuild empty).
         st.button("✕ Clear filters", key=f"tax_{key}_clear", on_click=_clear_tax,
-                  args=(key, [c for c, _ in tiers]))
+                  args=(key,))
     return out
 
 
