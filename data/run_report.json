@@ -1,13 +1,13 @@
 {
-  "mode": "recover",
-  "generated_at_utc": "2026-10-05T18:26:19+00:00",
-  "duration_min": 0.1,
+  "mode": "recover-fund",
+  "generated_at_utc": "2026-10-05T19:07:35+00:00",
+  "duration_min": 1.1,
   "asof": "2026-10-05",
   "universe": 2572,
   "rows": 2568,
   "history_retrieved": 2568,
   "history_missing": 4,
-  "market_cap_present": 2442,
+  "market_cap_present": 2455,
   "sector_present": 2567,
   "full_history": 2181,
   "cap_tiers": {
@@ -21,8 +21,8 @@
     "ORIENTCABL",
     "RUNWALENTR"
   ],
-  "added_type": "OHLCV",
-  "recovered": 0,
-  "missing_before": 4,
-  "summary": "Retry-missing: added OHLCV for 0 of 4 missing symbols; snapshot now 2568 rows."
+  "added_type": "fundamentals",
+  "recovered": 13,
+  "missing_before": 126,
+  "summary": "Retry-missing fundamentals: re-pulled 126 symbols from Yahoo, recovered shares/market cap for 13; market cap now 2455/2568."
 }
