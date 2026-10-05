@@ -93,11 +93,33 @@ def _active_list():
     return al if al in data else next(iter(data), None)
 
 
-def _wl_touch(name):
-    """Mark a list as edited this session. Save overwrites ONLY touched lists on top of the live
-    remote file, so a concurrent editor's other lists are never clobbered."""
+def _wl_ops():
+    """Per-session EDIT LOG (not a snapshot): the individual add/remove-symbol and create/delete-list
+    actions made since load. Save replays these onto the LIVE repo file, so two people editing even
+    the SAME list concurrently both keep their changes (symbol-level merge, not whole-list overwrite)."""
+    return st.session_state.setdefault("wl_ops", {"sym": {}, "created": set(), "deleted": set()})
+
+
+def _record_sym(list_name, sym, op):
+    """op = 'add' | 'remove'. Latest action for a (list, symbol) within this session wins."""
     st.session_state.wl_dirty = True
-    st.session_state.setdefault("wl_touched", set()).add(name)
+    _wl_ops()["sym"][(list_name, sym)] = op
+
+
+def _record_create(name):
+    st.session_state.wl_dirty = True
+    o = _wl_ops()
+    o["created"].add(name)
+    o["deleted"].discard(name)          # last list-level action wins
+
+
+def _record_delete(name):
+    st.session_state.wl_dirty = True
+    o = _wl_ops()
+    o["deleted"].add(name)
+    o["created"].discard(name)
+    for k in [k for k in o["sym"] if k[0] == name]:   # drop this list's pending symbol ops
+        o["sym"].pop(k, None)
 
 
 def _wl_add_from_form():
@@ -108,7 +130,7 @@ def _wl_add_from_form():
     if name and name not in data:
         data[name] = []
         st.session_state.active_list = name
-        _wl_touch(name)
+        _record_create(name)
 
 
 def wl_delete_list(name):
@@ -117,22 +139,24 @@ def wl_delete_list(name):
         data.pop(name)
         if st.session_state.get("active_list") == name:
             st.session_state.active_list = next(iter(data), None)
-        _wl_touch(name)
+        _record_delete(name)
 
 
 def wl_toggle(list_name, sym):
     data = _watchlists()
     if list_name in data:
         lst = data[list_name]
-        lst.remove(sym) if sym in lst else lst.append(sym)
-        _wl_touch(list_name)
+        if sym in lst:
+            lst.remove(sym); _record_sym(list_name, sym, "remove")
+        else:
+            lst.append(sym); _record_sym(list_name, sym, "add")
 
 
 def wl_remove(list_name, sym):
     data = _watchlists()
     if list_name in data and sym in data[list_name]:
         data[list_name].remove(sym)
-        _wl_touch(list_name)
+        _record_sym(list_name, sym, "remove")
 
 
 def _row_of(statekey):
@@ -180,13 +204,36 @@ def _write_local_wl(csv_text):
     WATCHLISTS_CSV.write_text(csv_text)
 
 
+def _apply_ops(remote, ops):
+    """Replay this session's edit log onto the live repo state (symbol-level merge). Add/remove
+    apply to individual symbols, so simultaneous edits to the SAME list by two people both stick;
+    created lists appear, deleted lists drop. The only true conflict — one person adds a symbol
+    while the other removes that exact symbol from that exact list at the same moment — resolves
+    last-save-wins, which is unavoidable and harmless."""
+    merged = {k: list(v) for k, v in remote.items()}
+    for name in ops["created"]:
+        if name not in ops["deleted"]:
+            merged.setdefault(name, [])
+    for (lst, sym), op in ops["sym"].items():
+        if lst in ops["deleted"]:
+            continue
+        cur = merged.setdefault(lst, [])
+        if op == "add" and sym not in cur:
+            cur.append(sym)
+        elif op == "remove" and sym in cur:
+            cur.remove(sym)
+    for name in ops["deleted"]:
+        merged.pop(name, None)
+    return merged
+
+
 def _save_watchlists():
-    """Commit the watchlists to the repo via the Contents API, MERGING with the live file so two
-    people editing at once don't clobber each other: we re-read the repo copy and overwrite only
-    the lists this session actually touched (edited lists replace the remote version; deleted
-    lists are dropped), leaving everyone else's lists untouched. Returns a human status string."""
+    """Commit the watchlists to the repo via the Contents API by REPLAYING this session's edit log
+    (add/remove-symbol, create/delete-list) onto the live repo file — a symbol-level merge, not a
+    whole-file overwrite. So two people editing at the same time, even the same list, both keep
+    their changes. Returns a human status string."""
     data = _watchlists()
-    touched = set(st.session_state.get("wl_touched", set()))
+    ops = _wl_ops()
     repo, token, _ = _gh_cfg()
 
     # No token → can't reach the shared file; write the working copy locally and stop.
@@ -196,14 +243,14 @@ def _save_watchlists():
         except Exception as e:
             return f"❌ Couldn't write the local CSV: {e}"
         st.session_state.wl_dirty = False
-        st.session_state.wl_touched = set()
+        st.session_state.wl_ops = {"sym": {}, "created": set(), "deleted": set()}
         return ("💾 Saved to the local file only — set a `gh_token` with **Contents: write** in "
                 "Streamlit secrets to share it across viewers (see DEPLOY.md).")
 
     import requests
     url = f"{_GH_API}/repos/{repo}/contents/{_WL_REPO_PATH}"
-    # Re-read the LIVE repo file and merge our touched lists onto it (not a blind whole-file
-    # overwrite) — this is what makes simultaneous edits by different people safe.
+    # Re-read the LIVE repo file and replay our edits onto it (not a blind overwrite) — this is
+    # what makes simultaneous edits (even to the same list) by different people safe.
     try:
         g = requests.get(url, headers=_gh_headers(token), params={"ref": "main"}, timeout=15)
         sha = g.json().get("sha") if g.status_code == 200 else None
@@ -217,13 +264,7 @@ def _save_watchlists():
             pass
         return f"💾 Saved locally, but couldn't reach GitHub to share it: {e}"
 
-    merged = dict(remote)
-    for name in touched:
-        if name in data:
-            merged[name] = data[name]      # we edited it → our version wins
-        else:
-            merged.pop(name, None)         # we deleted it → drop it
-
+    merged = _apply_ops(remote, ops)
     csv_text = _wl_to_df(merged).to_csv(index=False)
     try:
         _write_local_wl(csv_text)
@@ -243,9 +284,9 @@ def _save_watchlists():
         if st.session_state.get("active_list") not in merged:
             st.session_state["active_list"] = next(iter(merged), None)
         st.session_state.wl_dirty = False
-        st.session_state.wl_touched = set()
-        return ("✅ Saved & shared — merged with the live file and committed. Everyone sees it "
-                "after the app redeploys (~1 min).")
+        st.session_state.wl_ops = {"sym": {}, "created": set(), "deleted": set()}
+        return ("✅ Saved & shared — replayed your edits onto the live file and committed. "
+                "Everyone sees it after the app redeploys (~1 min).")
     if p.status_code == 409:
         return ("⚠️ Someone else saved at the exact same moment — click **💾 Save** again to "
                 "merge in their change (your edits are still here).")
@@ -1161,7 +1202,7 @@ def page_watchlists():
               help="Commit all watchlists to the repo so every viewer sees them.")
     if s2.button("↻ Reload", width="stretch",
                  help="Discard unsaved edits and reload the shared lists from the repo."):
-        for k in ("watchlists", "wl_dirty", "wl_touched"):
+        for k in ("watchlists", "wl_dirty", "wl_ops"):
             st.session_state.pop(k, None)
         st.session_state["_wl_status"] = "↻ Reloaded the shared lists from the repo."
         st.rerun()

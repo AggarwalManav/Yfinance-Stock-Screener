@@ -57,10 +57,13 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   **↻ Reload** discards unsaved edits and re-pulls the shared lists.
   - **Active list:** pick it in the sidebar (**Active watchlist**); it's also shown with a 🎯 marker on
     the page. Every in-row ☆ button and the detail-page star add to *that* list.
-  - **Simultaneous editors are safe:** Save doesn't blind-overwrite the file. It re-reads the live repo
-    copy and overwrites **only the lists you touched** this session, so if you and your dad both edit at
-    once (your list vs his), neither loses the other's changes. Editing the *same* list at the same
-    instant is still last-writer-wins (rare); a dead-heat save returns a "click Save again" notice.
+  - **Simultaneous editors are safe (symbol-level merge):** Save doesn't overwrite the file with your
+    copy. It records your individual edits (add/remove-stock, create/delete-list) and, on Save, re-reads
+    the live repo copy and **replays just those edits** onto it. So two people editing at once — even the
+    **same** list, even each other's lists — both keep their changes (your +Y and his +Z to "Dad" → both
+    land). The only unavoidable conflict is one person adding a stock while the other removes that *exact*
+    stock from that *exact* list at the same instant → last-save-wins (harmless). **↻ Reload** throws away
+    your unsaved edit log and re-pulls the shared lists.
 - **🔄 Data refresh** — trigger the price pull and see coverage counts (below).
 - Every view has a **cascading taxonomy filter**: pick any tier and the others constrain to match;
   pick a deep grain (e.g. *Shipping*) and the grains above it auto-fill to its parents.
