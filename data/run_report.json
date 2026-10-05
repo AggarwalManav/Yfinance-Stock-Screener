@@ -1,7 +1,7 @@
 {
-  "mode": "daily",
-  "generated_at_utc": "2026-10-05T17:07:35+00:00",
-  "duration_min": 10.2,
+  "mode": "recover",
+  "generated_at_utc": "2026-10-05T17:11:56+00:00",
+  "duration_min": 0.2,
   "asof": "2026-10-05",
   "universe": 2572,
   "rows": 2568,
@@ -22,11 +22,7 @@
     "RUNWALENTR"
   ],
   "added_type": "OHLCV",
-  "universe_delta": {
-    "total": 2572,
-    "n_added": 0,
-    "n_removed": 0,
-    "added": []
-  },
-  "summary": "Daily: OHLCV for 2568/2572 \u00b7 market cap 2442 \u00b7 sector 2567 \u00b7 full 52w-history 2181. Universe refreshed: +0 new / -0 delisted (now 2572)."
+  "recovered": 0,
+  "missing_before": 4,
+  "summary": "Retry-missing: added OHLCV for 0 of 4 missing symbols; snapshot now 2568 rows."
 }
