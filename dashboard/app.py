@@ -12,6 +12,7 @@ split/bonus adjusted (auto_adjust), so there is no separate events ledger.
 
 Run:  streamlit run dashboard/app.py
 """
+import base64
 import json
 import re
 import sys
@@ -19,73 +20,182 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from streamlit_local_storage import LocalStorage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
 
 st.set_page_config(page_title="NSE Momentum Screener", layout="wide")
 
-# Per-viewer "interested" watchlist, persisted in THIS browser's localStorage (survives refresh;
-# private to each viewer — not shared across people viewing the same shared URL).
-_LS = LocalStorage()
-_INTERESTED_KEY = "nse_interested_v1"
+# ---------------------------------------------------------- Shared watchlists (repo CSV)
+# Watchlists live in data/watchlists.csv (schema: list_name,symbol), committed to the repo so
+# they PERSIST and are SHARED with everyone on the link. Edits are instant in-session; the
+# ⭐ Watchlists page has an explicit **Save** button that commits the CSV via the GitHub Contents
+# API. Saving (not every click) is what triggers a Streamlit redeploy, so editing stays smooth.
+WATCHLISTS_CSV = config.SNAPSHOT.parent / "watchlists.csv"
+_WL_REPO_PATH = "data/watchlists.csv"
+_WL_COL = "Watchlist"          # the df column the in-row add/remove button renders under
 
 
-def _interested():
-    """The live interested set for this session, seeded once from the browser. We keep retrying
-    the read until the browser actually responds (getItem is None until the component mounts), so
-    a persisted list is never clobbered by the empty first-paint."""
-    if "interested" not in st.session_state:
-        st.session_state.interested = set()
-        st.session_state._int_loaded = False
-    if not st.session_state.get("_int_loaded"):
-        raw = _LS.getItem(_INTERESTED_KEY)
-        if raw is not None:
-            try:
-                st.session_state.interested = set(json.loads(raw))
-            except Exception:
-                st.session_state.interested = set()
-            st.session_state._int_loaded = True
-    return st.session_state.interested
+def _read_watchlists_file():
+    """{list_name: [symbols]} from the committed CSV. Empty lists are preserved via a sentinel
+    row with a blank symbol. Returns {} when the file is absent/unreadable."""
+    if not WATCHLISTS_CSV.exists():
+        return {}
+    try:
+        w = pd.read_csv(WATCHLISTS_CSV, dtype=str).fillna("")
+    except Exception:
+        return {}
+    out = {}
+    for name, g in w.groupby("list_name"):
+        name = str(name).strip()
+        if not name:
+            continue
+        out.setdefault(name, [])
+        for s in g["symbol"].astype(str):
+            s = s.strip()
+            if s and s not in out[name]:
+                out[name].append(s)
+    return out
 
 
-def toggle_interested(sym):
-    """Add/remove a symbol and write the whole set back to the browser. Runs as a button
-    on_click (before the rerun) so the label flips cleanly on the next paint."""
-    s = _interested()
-    s.discard(sym) if sym in s else s.add(sym)
-    _LS.setItem(_INTERESTED_KEY, json.dumps(sorted(s)), key="ls_interested_set")
+def _watchlists():
+    """Session working-copy of all watchlists, loaded once from the committed CSV. Edits mutate
+    this dict in-session (instant); Save writes it back to the repo."""
+    if "watchlists" not in st.session_state:
+        st.session_state.watchlists = _read_watchlists_file()
+    return st.session_state.watchlists
 
 
-def clear_interested():
-    """Empty the whole interested list (button on_click)."""
-    st.session_state.interested = set()
-    _LS.setItem(_INTERESTED_KEY, json.dumps([]), key="ls_interested_clear")
+def _wl_to_df(data):
+    rows = []
+    for name, syms in data.items():
+        if syms:
+            rows += [{"list_name": name, "symbol": s} for s in syms]
+        else:
+            rows.append({"list_name": name, "symbol": ""})     # keep empty lists
+    return pd.DataFrame(rows, columns=["list_name", "symbol"])
 
 
-def _interested_click(statekey, listkey):
-    """ButtonColumn callback: map the clicked row index -> symbol -> toggle."""
+def _active_list():
+    """The watchlist the in-row ☆ buttons target. Read-only (never writes session_state, so it's
+    safe to call during render); falls back to the first list. None when no list exists yet."""
+    data = _watchlists()
+    al = st.session_state.get("active_list")
+    return al if al in data else next(iter(data), None)
+
+
+def _wl_add_from_form():
+    """on_click for '+ Add list' — runs before the next render, so setting active_list (the
+    sidebar selectbox's key) here is safe."""
+    name = str(st.session_state.get("new_wl_name", "")).strip()
+    data = _watchlists()
+    if name and name not in data:
+        data[name] = []
+        st.session_state.active_list = name
+        st.session_state.wl_dirty = True
+
+
+def wl_delete_list(name):
+    data = _watchlists()
+    if name in data:
+        data.pop(name)
+        if st.session_state.get("active_list") == name:
+            st.session_state.active_list = next(iter(data), None)
+        st.session_state.wl_dirty = True
+
+
+def wl_toggle(list_name, sym):
+    data = _watchlists()
+    if list_name in data:
+        lst = data[list_name]
+        lst.remove(sym) if sym in lst else lst.append(sym)
+        st.session_state.wl_dirty = True
+
+
+def wl_remove(list_name, sym):
+    data = _watchlists()
+    if list_name in data and sym in data[list_name]:
+        data[list_name].remove(sym)
+        st.session_state.wl_dirty = True
+
+
+def _row_of(statekey):
+    """ButtonColumn stores a click-state object (or dict) with the clicked display-row index."""
     cs = st.session_state.get(statekey)
     row = getattr(cs, "row", None)
     if row is None and isinstance(cs, dict):
         row = cs.get("row")
-    syms = st.session_state.get(listkey, [])
+    return row
+
+
+def _wl_click(statekey, listkey):
+    """In-row add/remove callback: clicked row -> symbol -> toggle in the ACTIVE list."""
+    row, syms, al = _row_of(statekey), st.session_state.get(listkey, []), _active_list()
+    if al and row is not None and 0 <= row < len(syms):
+        wl_toggle(al, syms[row])
+
+
+def _wl_remove_click(name, statekey, listkey):
+    """In-row remove callback on a watchlist's own table."""
+    row, syms = _row_of(statekey), st.session_state.get(listkey, [])
     if row is not None and 0 <= row < len(syms):
-        toggle_interested(syms[row])
+        wl_remove(name, syms[row])
 
 
 def _int_button(table_key, symbols):
-    """Build the in-row interested toggle: returns (labels, state_key, ButtonColumn config).
-    Stashes the display-order symbols so the click callback can resolve row -> symbol."""
+    """In-row add/remove toggle for the ACTIVE watchlist. Returns (labels, state_key, cfg), or
+    (None, None, None) when there's no list yet (caller then omits the column)."""
+    al = _active_list()
+    if not al:
+        return None, None, None
     symbols = list(symbols)
-    listkey, statekey = f"int_syms_{table_key}", f"int_click_{table_key}"
+    listkey, statekey = f"wl_syms_{table_key}", f"wl_click_{table_key}"
     st.session_state[listkey] = symbols
-    labels = ["★ Added" if s in _interested() else "☆ Add" for s in symbols]
-    cfg = st.column_config.ButtonColumn("Interested", width="small", key=statekey,
-                                        help="Add/remove this stock from your interested list",
-                                        on_click=_interested_click, args=(statekey, listkey))
+    cur = set(_watchlists().get(al, []))
+    labels = ["★ In list" if s in cur else "☆ Add" for s in symbols]
+    cfg = st.column_config.ButtonColumn(al, width="small", key=statekey,
+                                        help=f"Add/remove this stock from “{al}”",
+                                        on_click=_wl_click, args=(statekey, listkey))
     return labels, statekey, cfg
+
+
+def _save_watchlists():
+    """Write the working copy to the CSV and, when a gh_token is set, commit it to the repo via
+    the Contents API. Clears the dirty flag on local write; returns a human status string."""
+    csv_text = _wl_to_df(_watchlists()).to_csv(index=False)
+    try:
+        WATCHLISTS_CSV.parent.mkdir(parents=True, exist_ok=True)
+        WATCHLISTS_CSV.write_text(csv_text)
+        st.session_state.wl_dirty = False
+    except Exception as e:
+        return f"❌ Couldn't write the local CSV: {e}"
+    repo, token, _ = _gh_cfg()
+    if not token:
+        return ("💾 Saved to the local file only — set a `gh_token` with **Contents: write** in "
+                "Streamlit secrets to share it across viewers (see DEPLOY.md).")
+    import requests
+    url = f"{_GH_API}/repos/{repo}/contents/{_WL_REPO_PATH}"
+    try:
+        g = requests.get(url, headers=_gh_headers(token), params={"ref": "main"}, timeout=15)
+        sha = g.json().get("sha") if g.status_code == 200 else None
+        body = {"message": "data: update watchlists", "branch": "main",
+                "content": base64.b64encode(csv_text.encode()).decode()}
+        if sha:
+            body["sha"] = sha
+        p = requests.put(url, headers=_gh_headers(token), json=body, timeout=20)
+    except Exception as e:
+        return f"💾 Saved locally, but couldn't reach GitHub to share it: {e}"
+    if p.status_code in (200, 201):
+        return ("✅ Saved & shared — committed to the repo. Everyone sees it after the app "
+                "redeploys (~1 min); your current edits stay until then.")
+    if p.status_code == 403:
+        return ("💾 Saved locally, but the token lacks **Contents: write** (GitHub 403), so it "
+                "isn't shared yet. Broaden the gh_token’s permissions — see DEPLOY.md.")
+    return f"💾 Saved locally, but GitHub returned {p.status_code}: {p.text[:150]}"
+
+
+def _wl_save_click():
+    st.session_state["_wl_status"] = _save_watchlists()
 
 _BADGE = {"IPO/NEW": "🟢", "SPLIT": "🟣", "BONUS": "🔵", "RIGHTS": "🟠",
           "DIVIDEND": "🟡", "DELISTED": "🔴", "INSUFFICIENT_HISTORY": "⚠️"}
@@ -377,11 +487,14 @@ def clickable_table(stage_df, key, cols, sort_col="market_cap_cr", height=520, o
     shown = [c for c in cols if c in d.columns]
     disp = d[shown].copy()
     labels, statekey, bcfg = _int_button(key, d["symbol"].tolist())
-    disp.insert(0, "Interested", labels)        # in-row toggle button, same row order
-    cfg = {**_COL_CFG, "Interested": bcfg}
+    cfg = dict(_COL_CFG)
+    if labels is not None:                       # in-row add/remove button, same row order
+        disp.insert(0, _WL_COL, labels)
+        cfg[_WL_COL] = bcfg
     if on_click:
-        st.caption("👆 Click a row to open its detail page · use the **Interested** button to "
-                   "add/remove a stock from your list.")
+        hint = (" · use the active watchlist's button to add/remove a stock"
+                if labels is not None else "")
+        st.caption("👆 Click a row to open its detail page" + hint + ".")
     ev = st.dataframe(
         disp, key=f"{key}_{st.session_state.nonce}",
         on_select="rerun" if on_click else "ignore",
@@ -394,8 +507,8 @@ def clickable_table(stage_df, key, cols, sort_col="market_cap_cr", height=520, o
         rows = ev.selection.rows
     except Exception:
         rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
-    # a Interested-button click sets its state this run — don't also open the detail page
-    if rows and not st.session_state.get(statekey):
+    # a watchlist-button click sets its state this run — don't also open the detail page
+    if rows and not (statekey and st.session_state.get(statekey)):
         open_detail(str(d.iloc[rows[0]]["symbol"]))
 
 
@@ -418,10 +531,14 @@ def render_detail(symbol):
     if row.get("alert_tags") is not None and len(row["alert_tags"]):
         st.warning("Alerts: " + _tags_str(row["alert_tags"]))
 
-    is_int = symbol in _interested()
-    st.button("✓ Added to interested — click to remove" if is_int else "☆ Add to interested",
-              key=f"int_{symbol}", type="secondary" if is_int else "primary",
-              on_click=toggle_interested, args=(symbol,))
+    al = _active_list()
+    if al:
+        in_list = symbol in _watchlists().get(al, [])
+        st.button(f"★ Remove from “{al}”" if in_list else f"☆ Add to “{al}”",
+                  key=f"wl_{symbol}", type="secondary" if in_list else "primary",
+                  on_click=wl_toggle, args=(al, symbol))
+    else:
+        st.caption("Create a watchlist on the ⭐ Watchlists page to start adding stocks.")
 
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Price", f"₹{row['price']:,.2f}")
@@ -618,20 +735,23 @@ def _render_top5(ind_df, key):
                              "price": "Price", "low_52w_calc": "52w low",
                              "high_52w_calc": "52w high", "pct_from_low": "% above low"}))
     labels, statekey, bcfg = _int_button(key, symbols)
-    show.insert(0, "Interested", labels)
+    colcfg = {}
+    if labels is not None:
+        show.insert(0, _WL_COL, labels)
+        colcfg[_WL_COL] = bcfg
     sty = (show.style
            .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}", "52w low": "{:,.2f}",
                     "52w high": "{:,.2f}", "% above low": "{:+.2f}%"}, na_rep="—")
            .map(lambda v: _NEARLOW_STYLE if v == "Near 52w low" else "", subset=["Alert"]))
     ev = st.dataframe(sty, hide_index=True, width="stretch",
                       on_select="rerun", selection_mode="single-row",
-                      column_config={"Interested": bcfg},
+                      column_config=colcfg,
                       key=f"{key}_{st.session_state.nonce}")
     try:
         rows = ev.selection.rows
     except Exception:
         rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
-    if rows and not st.session_state.get(statekey):
+    if rows and not (statekey and st.session_state.get(statekey)):
         open_detail(symbols[rows[0]])
 
 
@@ -725,20 +845,23 @@ def page_lows():
                              "cap_tag": "Cap", "sector": "Sector"}))
     syms = t["symbol"].tolist()
     labels, statekey, bcfg = _int_button("lows", syms)
-    show.insert(0, "Interested", labels)
+    colcfg = {}
+    if labels is not None:
+        show.insert(0, _WL_COL, labels)
+        colcfg[_WL_COL] = bcfg
     sty = (show.style
            .format({"Price": "{:,.2f}", "52w low": "{:,.2f}", "52w high": "{:,.2f}",
                     "% above low": "{:+.2f}%", "Mkt Cap (Cr)": "{:,.0f}"}, na_rep="—")
            .map(lambda v: _NEARLOW_STYLE if v == "At 52w low" else "", subset=["Status"]))
     ev = st.dataframe(sty, hide_index=True, width="stretch", height=560,
                       on_select="rerun", selection_mode="single-row",
-                      column_config={"Interested": bcfg},
+                      column_config=colcfg,
                       key=f"lows_{st.session_state.nonce}")
     try:
         rows = ev.selection.rows
     except Exception:
         rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
-    if rows and not st.session_state.get(statekey):
+    if rows and not (statekey and st.session_state.get(statekey)):
         open_detail(syms[rows[0]])
 
 
@@ -796,7 +919,7 @@ def _log_completed_run(rep):
     if st.session_state.get("last_report_ts") == ts:
         return
     st.session_state["last_report_ts"] = ts
-    target = "log_fund" if rep.get("mode") == "fundamentals" else "log_price"
+    target = "log_fund" if rep.get("mode") in ("fundamentals", "recover-fund") else "log_price"
     _push_log(target, "✅ Result — " + rep["summary"])
 
 
@@ -812,10 +935,13 @@ def page_refresh():
             "**refreshes the universe** (Angel One + Upstox lists) so new IPOs are added / "
             "delistings removed, **scrapes screener.in for any brand-new listings'** sector, and "
             "tops up shares for symbols older than 7 days. Fast (~5–10 min).\n"
-            "- **Retry missing** → re-pulls only the symbols missing from the last snapshot.\n"
+            "- **Retry missing records** → re-pulls only the symbols with no OHLCV in the last "
+            "snapshot (absent rows).\n"
+            "- **Retry missing market caps** → re-pulls Yahoo `.info` for only the symbols missing "
+            "shares/market cap (bypasses the 7-day cache). Use after a Saturday run leaves gaps.\n"
             "- **Shares / market cap** → refreshed for the *whole* universe **automatically every "
-            "Saturday** (a slow ~15–20 min Yahoo `.info` pull, kept off the daily path). Shares "
-            "change only on corp actions, so weekly is plenty; results land in the box below.\n"
+            "Saturday** (a slow ~15–20 min Yahoo `.info` pull, kept off the daily path) — **from "
+            "Yahoo, not screener.in**. Shares change only on corp actions, so weekly is plenty.\n"
             "- **Sector / industry** comes entirely from screener.in now (no Yahoo, no toggle).")
 
     if not token:
@@ -864,7 +990,7 @@ def page_refresh():
 
     def _fire(mode, label):
         ok, m = _trigger_github_refresh(repo, token, mode)
-        tgt = "log_fund" if mode == "fundamentals" else "log_price"
+        tgt = "log_fund" if mode in ("fundamentals", "recover-fund") else "log_price"
         _push_log(tgt, (f"▶️ Triggered {label}. " + m + " Results appear here when the run "
                         "finishes (~a few min).") if ok else f"❌ {label} failed. {m}")
         st.rerun()
@@ -896,11 +1022,27 @@ def page_refresh():
     _notif_box("log_price", "Price-data messages")
 
     st.divider()
-    # ── Fundamentals (automatic Saturday job) ───────────────────────────────────
+    # ── Fundamentals (automatic Saturday job + manual retry-missing) ─────────────
     st.subheader("Fundamentals (market cap · shares)")
-    st.caption("🗓️ Refreshes **automatically every Saturday (08:00 IST)** for the whole "
-               "universe — no button needed. Latest run's result below.")
-    _notif_box("log_fund", "Fundamentals messages (auto / Saturday)")
+    u_f = rep.get("universe", 0) if rep else 0
+    u_f = (u_f.get("total", 0) if isinstance(u_f, dict) else u_f) or 0
+    mc_missing = max(0, u_f - rep.get("market_cap_present", 0)) if rep else 0
+    st.caption("🗓️ Refreshes **automatically every Saturday (08:00 IST)** for the whole universe "
+               "(a slow Yahoo `.info` pull). Yahoo's `.info` is flaky, so a run can leave gaps — "
+               "**shares/market cap come from Yahoo, not screener.in** (screener gives only "
+               "sector/industry). Use the button below to re-pull **only** the symbols still "
+               "missing shares/market cap.")
+    if mc_missing:
+        st.warning(f"⚠️ {mc_missing} symbol(s) currently have no market cap — likely a flaky "
+                   "Saturday `.info` pull. Retry below.")
+    if st.button(f"♻️ Retry missing market caps{f' ({mc_missing})' if mc_missing else ''}",
+                 width="stretch",
+                 disabled=(not unlocked) or in_progress or cooling or not mc_missing,
+                 help="Re-pull Yahoo .info for ONLY the symbols missing shares/market cap and "
+                      "splice them in (bypasses the 7-day cache that would otherwise re-skip "
+                      "them). Runs on GitHub Actions; the dashboard auto-updates in ~a few min."):
+        _fire("recover-fund", "Retry missing market caps")
+    _notif_box("log_fund", "Fundamentals messages (auto Saturday · manual retry)")
 
     st.divider()
     st.subheader("Last run — coverage")
@@ -909,26 +1051,87 @@ def page_refresh():
     _report_summary(rep)
 
 
-# ------------------------------------------------------------ Interested
-def page_interested():
-    st.title("⭐ Interested")
-    ints = _interested()
-    st.caption("Your personal watchlist — saved in **this browser** (survives refresh; private to "
-               "you, not shared with other viewers of the link). Add or remove from any stock's "
-               "detail page.")
-    if not ints:
-        st.info("No stocks yet. Open any stock and click “☆ Add to interested”, or look for the "
-                "★ marker in the tables.")
+# ------------------------------------------------------------ Watchlists
+def _render_watchlist_table(name, present):
+    """One watchlist's stocks, each row with an in-row ✖ Remove button; click a row to open it."""
+    d = present.sort_values("market_cap_cr", ascending=False).reset_index(drop=True)
+    disp = d[[c for c in _UNIVERSE_COLS if c in d.columns]].copy()
+    syms = d["symbol"].tolist()
+    lk, sk = f"wlrm_syms_{name}", f"wlrm_click_{name}"
+    st.session_state[lk] = syms
+    disp.insert(0, "Remove", ["✖ Remove"] * len(syms))
+    cfg = {**_COL_CFG, "Remove": st.column_config.ButtonColumn(
+        "Remove", width="small", key=sk, help=f"Remove this stock from “{name}”",
+        on_click=_wl_remove_click, args=(name, sk, lk))}
+    ev = st.dataframe(disp, hide_index=True, width="stretch",
+                      height=min(520, 60 + 36 * len(syms)),
+                      on_select="rerun", selection_mode="single-row",
+                      column_config=cfg, key=f"wlt_{name}_{st.session_state.nonce}")
+    try:
+        rows = ev.selection.rows
+    except Exception:
+        rows = (ev.get("selection", {}) or {}).get("rows", []) if isinstance(ev, dict) else []
+    if rows and not st.session_state.get(sk):
+        open_detail(syms[rows[0]])
+
+
+def page_watchlists():
+    st.title("⭐ Watchlists")
+    data = _watchlists()
+    _, token, _ = _gh_cfg()
+    st.caption("Named watchlists saved to the repo, so they **persist and are shared** with "
+               "everyone on the link — make one per person. Add stocks from any table with the "
+               "in-row button (it adds to your **active** list, picked in the sidebar). Edits are "
+               "instant; click **💾 Save** to commit them for everyone.")
+
+    # create a new named list (callback runs pre-render, so it can set the sidebar's active_list)
+    with st.form("new_wl", clear_on_submit=True):
+        c1, c2 = st.columns([3, 1])
+        c1.text_input("New watchlist name", key="new_wl_name",
+                      placeholder="e.g. Manav, Dad", label_visibility="collapsed")
+        c2.form_submit_button("➕ Add list", width="stretch", on_click=_wl_add_from_form)
+
+    # save / reload bar
+    dirty = st.session_state.get("wl_dirty", False)
+    s1, s2, s3 = st.columns([1, 1, 3])
+    s1.button("💾 Save", type="primary" if dirty else "secondary", width="stretch",
+              disabled=not dirty, on_click=_wl_save_click,
+              help="Commit all watchlists to the repo so every viewer sees them.")
+    if s2.button("↻ Reload", width="stretch",
+                 help="Discard unsaved edits and reload the shared lists from the repo."):
+        for k in ("watchlists", "wl_dirty"):
+            st.session_state.pop(k, None)
+        st.session_state["_wl_status"] = "↻ Reloaded the shared lists from the repo."
+        st.rerun()
+    if st.session_state.get("_wl_status"):
+        s3.caption(st.session_state["_wl_status"])
+    if dirty:
+        st.caption("● Unsaved changes — click **💾 Save** to share them.")
+    if not token:
+        st.caption("⚠️ No `gh_token` set — **Save** writes the local file only (not shared). "
+                   "See DEPLOY.md to enable sharing.")
+
+    if not data:
+        st.info("No watchlists yet. Create one above (e.g. your name and your dad’s).")
         return
-    present = df[df["symbol"].isin(ints)]
-    missing = sorted(ints - set(df["symbol"].astype(str)))
-    c1, c2 = st.columns([3, 1])
-    c1.caption(f"**{len(present):,}** stock(s) in your list.")
-    c2.button("🗑️ Clear list", width="stretch", on_click=clear_interested)
-    clickable_table(present, key="interested", cols=_UNIVERSE_COLS)
-    if missing:
-        st.caption("Not in the current snapshot (kept, will reappear if re-listed): "
-                   + ", ".join(missing))
+
+    known = set(df["symbol"].astype(str))
+    for name in list(data):
+        syms = data[name]
+        h1, h2 = st.columns([4, 1])
+        h1.subheader(f"{name}  ·  {len(syms)}")
+        h2.button("🗑️ Delete list", key=f"wldel_{name}", width="stretch",
+                  on_click=wl_delete_list, args=(name,))
+        present = df[df["symbol"].isin(syms)]
+        if len(present):
+            _render_watchlist_table(name, present)
+        else:
+            st.caption("Empty — set this as the active list (sidebar), then add stocks from the "
+                       "Screener / Sector / 52-week-low tables.")
+        missing = [s for s in syms if s not in known]
+        if missing:
+            st.caption("Not in the current snapshot (kept): " + ", ".join(missing))
+        st.divider()
 
 
 # ============================================================ ROUTER
@@ -939,7 +1142,18 @@ if st.session_state.detail_symbol:
 with st.sidebar:
     st.markdown("### View")
     page = st.radio("View", ["📊 Screener", "🏢 Sector analysis", "📉 52-week lows",
-                             "⭐ Interested", "🔄 Data refresh"], label_visibility="collapsed")
+                             "⭐ Watchlists", "🔄 Data refresh"], label_visibility="collapsed",
+                    key="nav_page")   # explicit key -> selection survives every rerun (star clicks)
+    _wl_data = _watchlists()
+    if _wl_data:
+        _names = list(_wl_data)
+        # seed the widget's value in session_state BEFORE creating it (the documented pattern) so
+        # we never pass an `index` default alongside a key-set value — keeps it warning-free and
+        # tolerates a stale/active-deleted name.
+        if st.session_state.get("active_list") not in _names:
+            st.session_state["active_list"] = _names[0]
+        st.selectbox("Active watchlist", _names, key="active_list",
+                     help="The in-row ☆ Add buttons add to this list.")
     st.divider()
 
 if page == "📊 Screener":
@@ -948,7 +1162,7 @@ elif page == "🏢 Sector analysis":
     page_sector()
 elif page == "📉 52-week lows":
     page_lows()
-elif page == "⭐ Interested":
-    page_interested()
+elif page == "⭐ Watchlists":
+    page_watchlists()
 else:
     page_refresh()

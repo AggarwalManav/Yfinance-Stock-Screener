@@ -12,10 +12,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "daily = OHLCV pull (+ new-listing sectors + TTL shares) · recover = retry missing"
+        description: "daily = OHLCV pull (+ new-listing sectors + TTL shares) · recover = retry missing OHLCV · recover-fund = retry missing shares/market cap"
         type: choice
         default: daily
-        options: [daily, recover]
+        options: [daily, recover, recover-fund]
 
 permissions:
   contents: write              # allow the job to commit the snapshot back

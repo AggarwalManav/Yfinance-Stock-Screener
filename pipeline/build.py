@@ -206,6 +206,29 @@ def build_recovered(existing: pd.DataFrame, hist_new: dict, fund: pd.DataFrame) 
     return _cross_section(combined)
 
 
+def build_fund_recovered(existing: pd.DataFrame, fund: pd.DataFrame) -> pd.DataFrame:
+    """Fundamentals-retry path: refresh shares/market cap for the symbols in `fund` using their
+    EXISTING price rows (no OHLCV re-pull), then recompute cross-sectional ranks over the whole
+    frame. Only the recovered symbols' rows are touched — every other row is left as-is. Mirrors
+    the market-cap logic in _per_symbol_frame (prefer Yahoo marketCap, else price * shares)."""
+    if fund is None or fund.empty:
+        return existing
+    df = existing.copy()
+    f = fund.drop_duplicates("symbol").set_index("symbol")
+    sym = df["symbol"]
+    hit = sym.isin(f.index)
+    new_sh = sym.map(pd.to_numeric(f["shares_out"], errors="coerce"))
+    mc_live = sym.map(pd.to_numeric(f.get("market_cap_raw"), errors="coerce") / 1e7)   # ₹ -> ₹ Cr
+    price = pd.to_numeric(df["price"], errors="coerce")
+    mc_calc = price * new_sh / 1e7
+    mc = mc_live.where(mc_live.notna(), mc_calc)
+    df.loc[hit, "shares_used"] = new_sh[hit]
+    df.loc[hit, "market_cap_cr_live"] = mc_calc[hit].round(2)
+    df.loc[hit, "market_cap_cr"] = mc[hit].round(2)
+    df.loc[hit, "shares_source"] = np.where(new_sh[hit].notna(), "yahoo", None)
+    return _cross_section(df)
+
+
 def build_and_save(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
     df = build(hist, fund)
     df.to_parquet(config.SNAPSHOT, index=False)
