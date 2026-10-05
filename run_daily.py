@@ -146,6 +146,40 @@ def main(mode="daily", limit=None, force=False):
             print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
             return
 
+    if mode == "recover-fund":
+        # Retry-missing for FUNDAMENTALS: the Saturday .info pull is flaky, so some symbols land
+        # with no shares/market cap (they still have price/history rows). Re-pull Yahoo .info for
+        # ONLY those, forcing ttl_days=0 so the cache (which stamps even an empty result 'fresh'
+        # for 7 days) doesn't re-skip them, then recompute market cap from the existing price.
+        if not config.SNAPSHOT.exists():
+            print("[recover-fund] no snapshot — run a daily first", flush=True)
+            return
+        existing = pd.read_parquet(config.SNAPSHOT)
+        mc = pd.to_numeric(existing.get("market_cap_cr"), errors="coerce")
+        sh = pd.to_numeric(existing.get("shares_used"), errors="coerce")
+        need = [s for s in existing.loc[mc.isna() | sh.isna(), "symbol"].astype(str)
+                if s in set(syms)]
+        print(f"[recover-fund] {len(need)} symbols missing shares/market cap", flush=True)
+        if not need:
+            df = existing
+            extra = {"added_type": "fundamentals", "recovered": 0, "missing_before": 0,
+                     "summary": "Retry-missing fundamentals: 0 symbols were missing shares/market cap."}
+        else:
+            fund = fetch.fundamentals(need, ttl_days=0)       # force a fresh .info pull, bypass TTL
+            df = build.build_fund_recovered(existing, fund)
+            df.to_parquet(config.SNAPSHOT, index=False)
+            got = int(pd.to_numeric(df.loc[df["symbol"].isin(need), "market_cap_cr"],
+                                    errors="coerce").notna().sum())
+            mc_total = int(pd.to_numeric(df["market_cap_cr"], errors="coerce").notna().sum())
+            print(f"[recover-fund] recovered market cap for {got}/{len(need)}", flush=True)
+            extra = {"added_type": "fundamentals", "recovered": got, "missing_before": len(need),
+                     "summary": (f"Retry-missing fundamentals: re-pulled {len(need)} symbols from "
+                                 f"Yahoo, recovered shares/market cap for {got}; market cap now "
+                                 f"{mc_total}/{len(df)}.")}
+        _write_report(df, syms, mode, time.time() - t0, extra)
+        print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
+        return
+
     if mode == "recover":
         # Re-pull ONLY what the last snapshot is missing; splice into it and recompute ranks.
         if not config.SNAPSHOT.exists():
@@ -207,7 +241,8 @@ def main(mode="daily", limit=None, force=False):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["daily", "recover", "fundamentals", "retag"],
+    ap.add_argument("--mode",
+                    choices=["daily", "recover", "recover-fund", "fundamentals", "retag"],
                     default="daily")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--refresh-fund", action="store_true",

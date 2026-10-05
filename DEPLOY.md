@@ -46,10 +46,15 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   deep industry), top-5 by market cap at the deepest tier so like compares with like; near-52w-low
   stocks carry a green tag.
 - **📉 52-week lows** — stocks sitting on their 52-week low.
-- **⭐ Interested** — a personal watchlist. Every table has an in-row **Interested** button
-  (☆ Add ⇄ ★ Added); the detail page has one too, and the Interested view has a **Clear list**
-  button. **Stored in each viewer's own browser (localStorage)** — it survives refresh but is
-  private to that viewer, *not* shared across people on the same link.
+- **⭐ Watchlists** — **shared, multi-user** watchlists. A **+ Add list** box creates a named list
+  per person (e.g. *Manav*, *Dad*); pick the **active list** in the sidebar and every table's in-row
+  button (☆ Add ⇄ ★ In list) adds to it, as does the detail page. Each list renders as its own table
+  with per-row **✖ Remove** and a **🗑️ Delete list** button. Edits are **instant in-session**; click
+  **💾 Save** to commit them. **Stored in `data/watchlists.csv`, committed to the repo** → persistent
+  and **shared with everyone** on the link (not per-browser). Saving commits via the GitHub API, which
+  redeploys the app (~1 min) — that's why it's an explicit Save, not auto-commit per click. Needs the
+  `gh_token` to have **Contents: write** (see below); without it Save writes the local file only.
+  **↻ Reload** discards unsaved edits and re-pulls the shared lists.
 - **🔄 Data refresh** — trigger the price pull and see coverage counts (below).
 - Every view has a **cascading taxonomy filter**: pick any tier and the others constrain to match;
   pick a deep grain (e.g. *Shipping*) and the grains above it auto-fill to its parents.
@@ -63,8 +68,12 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   rapid clicks can't trigger Yahoo rate-limiting. **Retry missing records** (`recover`) re-pulls
   only the symbols missing from the last snapshot. Buttons appear only when a token is configured
   (below); otherwise the view is a read-only notice.
-- **Shares / market cap — automatic, every Saturday.** Runs on cron, no button; result lands in the
-  dashboard's Fundamentals box. Market cap = daily price × shares, so it's current every price pull.
+- **Shares / market cap — from Yahoo (`.info`), automatic every Saturday.** Runs on cron, no button;
+  result lands in the dashboard's Fundamentals box. Market cap = daily price × shares, so it's current
+  every price pull. **Yahoo `.info` is flaky** — a Saturday run can leave ~100 symbols with no shares/
+  market cap. **Retry missing market caps** (`recover-fund`) re-pulls `.info` for *only* those symbols,
+  forcing past the 7-day cache (which otherwise stamps even an empty result "fresh" and re-skips it).
+  Screener.in supplies **only** sector/industry — never shares or market cap.
 - **Sector/industry — automatic.** The daily price pull scrapes screener.in for any brand-new
   listing; existing classifications are reused from the committed map.
 - **Coverage counts** (OHLCV X/2564, market cap, sector, full-history, missing list) come from
@@ -76,7 +85,10 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
 ### Enable the in-dashboard refresh button
 1. **Create a fine-grained PAT** — github.com → Settings → Developer settings → Fine-grained
    tokens → *Generate new token*. Repo access: **only** `Yfinance-Stock-Screener`.
-   Permissions: **Actions → Read and write** (nothing else). Copy the token.
+   Permissions: **Actions → Read and write** (to fire the refresh workflow) **and Contents → Read
+   and write** (so the ⭐ Watchlists **Save** can commit `data/watchlists.csv`). Copy the token.
+   *(If you keep an older Actions-only token, the refresh buttons still work but Save can't share —
+   it'll report a 403 and write the local file only until you add the Contents permission.)*
 2. **Add it to Streamlit secrets** — in the Streamlit Cloud app: *Settings → Secrets* → paste:
    ```toml
    gh_token = "github_pat_..."
@@ -87,7 +99,9 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
    ```
 3. Save → the app reloads with the **🔄 Refresh data now** button (and a password field if set).
 - The token lives only in Streamlit secrets (never in git — `.streamlit/secrets.toml` is
-  gitignored). Scope is Actions-only, so even if leaked it can't push code or read other repos.
+  gitignored). Scope is limited to this one repo (Actions + Contents), so even if leaked it can't
+  touch other repos; Contents write means it *can* commit to this repo (that's how Save works), so
+  rotate it if exposed.
 
 ## Local dev
 ```bash
@@ -98,9 +112,11 @@ streamlit run dashboard/app.py       # view locally
 ```
 
 ## Known limitations (honest)
-- Some symbols miss **shares/market cap** on Yahoo (renames/demergers: ZOMATO→ETERNAL). They still
-  get price/momentum from history; market-cap-dependent stages may drop them. Sector/industry is
-  independent of this now (screener.in), so classification coverage is ~99.9%.
+- Some symbols miss **shares/market cap** on Yahoo (renames/demergers: ZOMATO→ETERNAL, or just a
+  flaky `.info` call). They still get price/momentum from history; market-cap-dependent stages may
+  drop them. **Transient gaps are recoverable** with the Fundamentals **Retry missing market caps**
+  button (`recover-fund`); genuine renames stay missing until the ticker resolves. Sector/industry
+  is independent of this (screener.in), so classification coverage is ~99.9%.
 - Corporate-actions ledger (`corp_actions.parquet`) + events report are **not produced yet** —
   the dashboard's Events tab degrades cleanly (shows "none recorded"). Splits/bonuses are
   silently price-adjusted (`auto_adjust=True`) but not surfaced as events. Follow-up work.
