@@ -153,9 +153,32 @@ def retag(existing: pd.DataFrame) -> pd.DataFrame:
     return _cross_section(_apply_taxonomy(existing))
 
 
+def _fill_screener_mcap(df: pd.DataFrame) -> pd.DataFrame:
+    """Fallback market cap for symbols Yahoo .info has no shares/marketCap for (a large chunk of
+    the NSE microcap universe). screener.in carries a market cap for them; we stored an implied
+    share count (cap / scrape-time price) in the committed map, so here we recompute a DAILY-FRESH
+    cap = today's price × those shares — identical formula to the Yahoo-shares path. Only fills
+    where Yahoo left market_cap_cr NaN; idempotent, so safe inside _cross_section."""
+    scr = _screener_classification()
+    if scr is None or "scr_shares" not in scr.columns:
+        return df
+    df = df.copy()
+    scr_sh = pd.to_numeric(df["symbol"].map(scr["scr_shares"]), errors="coerce")
+    need = pd.to_numeric(df["market_cap_cr"], errors="coerce").isna() & scr_sh.notna()
+    if not need.any():
+        return df
+    mc = (pd.to_numeric(df["price"], errors="coerce") * scr_sh / 1e7).round(2)
+    df.loc[need, "shares_used"] = scr_sh[need]
+    df.loc[need, "market_cap_cr"] = mc[need]
+    df.loc[need, "market_cap_cr_live"] = mc[need]
+    df.loc[need, "shares_source"] = "screener"
+    return df
+
+
 def _cross_section(df: pd.DataFrame) -> pd.DataFrame:
     """Compute the cross-sectional fields (ranks, cap tier, sector leader/peers, alerts)
     over the WHOLE frame. Idempotent — safe to recompute after rows are added/replaced."""
+    df = _fill_screener_mcap(df)
     # --- overall market-cap rank + SEBI-style cap tier ---
     df = df.sort_values("market_cap_cr", ascending=False, na_position="last").reset_index(drop=True)
     df["mcap_rank_overall"] = df["market_cap_cr"].rank(ascending=False, method="first").astype("Int64")

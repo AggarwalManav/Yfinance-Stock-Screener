@@ -36,13 +36,12 @@ _WL_REPO_PATH = "data/watchlists.csv"
 _WL_COL = "Watchlist"          # the df column the in-row add/remove button renders under
 
 
-def _read_watchlists_file():
-    """{list_name: [symbols]} from the committed CSV. Empty lists are preserved via a sentinel
-    row with a blank symbol. Returns {} when the file is absent/unreadable."""
-    if not WATCHLISTS_CSV.exists():
-        return {}
+def _watchlists_from_text(text):
+    """Parse watchlists CSV text -> {list_name: [symbols]}. Empty lists are preserved via a
+    sentinel row with a blank symbol. Returns {} on unparseable/empty input."""
+    import io
     try:
-        w = pd.read_csv(WATCHLISTS_CSV, dtype=str).fillna("")
+        w = pd.read_csv(io.StringIO(text), dtype=str).fillna("")
     except Exception:
         return {}
     out = {}
@@ -56,6 +55,16 @@ def _read_watchlists_file():
             if s and s not in out[name]:
                 out[name].append(s)
     return out
+
+
+def _read_watchlists_file():
+    """{list_name: [symbols]} from the committed CSV; {} when absent/unreadable."""
+    if not WATCHLISTS_CSV.exists():
+        return {}
+    try:
+        return _watchlists_from_text(WATCHLISTS_CSV.read_text())
+    except Exception:
+        return {}
 
 
 def _watchlists():
@@ -84,6 +93,13 @@ def _active_list():
     return al if al in data else next(iter(data), None)
 
 
+def _wl_touch(name):
+    """Mark a list as edited this session. Save overwrites ONLY touched lists on top of the live
+    remote file, so a concurrent editor's other lists are never clobbered."""
+    st.session_state.wl_dirty = True
+    st.session_state.setdefault("wl_touched", set()).add(name)
+
+
 def _wl_add_from_form():
     """on_click for '+ Add list' — runs before the next render, so setting active_list (the
     sidebar selectbox's key) here is safe."""
@@ -92,7 +108,7 @@ def _wl_add_from_form():
     if name and name not in data:
         data[name] = []
         st.session_state.active_list = name
-        st.session_state.wl_dirty = True
+        _wl_touch(name)
 
 
 def wl_delete_list(name):
@@ -101,7 +117,7 @@ def wl_delete_list(name):
         data.pop(name)
         if st.session_state.get("active_list") == name:
             st.session_state.active_list = next(iter(data), None)
-        st.session_state.wl_dirty = True
+        _wl_touch(name)
 
 
 def wl_toggle(list_name, sym):
@@ -109,14 +125,14 @@ def wl_toggle(list_name, sym):
     if list_name in data:
         lst = data[list_name]
         lst.remove(sym) if sym in lst else lst.append(sym)
-        st.session_state.wl_dirty = True
+        _wl_touch(list_name)
 
 
 def wl_remove(list_name, sym):
     data = _watchlists()
     if list_name in data and sym in data[list_name]:
         data[list_name].remove(sym)
-        st.session_state.wl_dirty = True
+        _wl_touch(list_name)
 
 
 def _row_of(statekey):
@@ -159,35 +175,80 @@ def _int_button(table_key, symbols):
     return labels, statekey, cfg
 
 
+def _write_local_wl(csv_text):
+    WATCHLISTS_CSV.parent.mkdir(parents=True, exist_ok=True)
+    WATCHLISTS_CSV.write_text(csv_text)
+
+
 def _save_watchlists():
-    """Write the working copy to the CSV and, when a gh_token is set, commit it to the repo via
-    the Contents API. Clears the dirty flag on local write; returns a human status string."""
-    csv_text = _wl_to_df(_watchlists()).to_csv(index=False)
-    try:
-        WATCHLISTS_CSV.parent.mkdir(parents=True, exist_ok=True)
-        WATCHLISTS_CSV.write_text(csv_text)
-        st.session_state.wl_dirty = False
-    except Exception as e:
-        return f"❌ Couldn't write the local CSV: {e}"
+    """Commit the watchlists to the repo via the Contents API, MERGING with the live file so two
+    people editing at once don't clobber each other: we re-read the repo copy and overwrite only
+    the lists this session actually touched (edited lists replace the remote version; deleted
+    lists are dropped), leaving everyone else's lists untouched. Returns a human status string."""
+    data = _watchlists()
+    touched = set(st.session_state.get("wl_touched", set()))
     repo, token, _ = _gh_cfg()
+
+    # No token → can't reach the shared file; write the working copy locally and stop.
     if not token:
+        try:
+            _write_local_wl(_wl_to_df(data).to_csv(index=False))
+        except Exception as e:
+            return f"❌ Couldn't write the local CSV: {e}"
+        st.session_state.wl_dirty = False
+        st.session_state.wl_touched = set()
         return ("💾 Saved to the local file only — set a `gh_token` with **Contents: write** in "
                 "Streamlit secrets to share it across viewers (see DEPLOY.md).")
+
     import requests
     url = f"{_GH_API}/repos/{repo}/contents/{_WL_REPO_PATH}"
+    # Re-read the LIVE repo file and merge our touched lists onto it (not a blind whole-file
+    # overwrite) — this is what makes simultaneous edits by different people safe.
     try:
         g = requests.get(url, headers=_gh_headers(token), params={"ref": "main"}, timeout=15)
         sha = g.json().get("sha") if g.status_code == 200 else None
-        body = {"message": "data: update watchlists", "branch": "main",
-                "content": base64.b64encode(csv_text.encode()).decode()}
-        if sha:
-            body["sha"] = sha
+        remote = (_watchlists_from_text(base64.b64decode(g.json().get("content", "")).decode())
+                  if g.status_code == 200 else {})
+    except Exception as e:
+        try:
+            _write_local_wl(_wl_to_df(data).to_csv(index=False))
+            st.session_state.wl_dirty = False
+        except Exception:
+            pass
+        return f"💾 Saved locally, but couldn't reach GitHub to share it: {e}"
+
+    merged = dict(remote)
+    for name in touched:
+        if name in data:
+            merged[name] = data[name]      # we edited it → our version wins
+        else:
+            merged.pop(name, None)         # we deleted it → drop it
+
+    csv_text = _wl_to_df(merged).to_csv(index=False)
+    try:
+        _write_local_wl(csv_text)
+    except Exception as e:
+        return f"❌ Couldn't write the local CSV: {e}"
+    body = {"message": "data: update watchlists", "branch": "main",
+            "content": base64.b64encode(csv_text.encode()).decode()}
+    if sha:
+        body["sha"] = sha
+    try:
         p = requests.put(url, headers=_gh_headers(token), json=body, timeout=20)
     except Exception as e:
         return f"💾 Saved locally, but couldn't reach GitHub to share it: {e}"
     if p.status_code in (200, 201):
-        return ("✅ Saved & shared — committed to the repo. Everyone sees it after the app "
-                "redeploys (~1 min); your current edits stay until then.")
+        # adopt the merged result as our working copy so the UI shows everyone's latest lists
+        st.session_state.watchlists = merged
+        if st.session_state.get("active_list") not in merged:
+            st.session_state["active_list"] = next(iter(merged), None)
+        st.session_state.wl_dirty = False
+        st.session_state.wl_touched = set()
+        return ("✅ Saved & shared — merged with the live file and committed. Everyone sees it "
+                "after the app redeploys (~1 min).")
+    if p.status_code == 409:
+        return ("⚠️ Someone else saved at the exact same moment — click **💾 Save** again to "
+                "merge in their change (your edits are still here).")
     if p.status_code == 403:
         return ("💾 Saved locally, but the token lacks **Contents: write** (GitHub 403), so it "
                 "isn't shared yet. Broaden the gh_token’s permissions — see DEPLOY.md.")
@@ -1028,13 +1089,14 @@ def page_refresh():
     u_f = (u_f.get("total", 0) if isinstance(u_f, dict) else u_f) or 0
     mc_missing = max(0, u_f - rep.get("market_cap_present", 0)) if rep else 0
     st.caption("🗓️ Refreshes **automatically every Saturday (08:00 IST)** for the whole universe "
-               "(a slow Yahoo `.info` pull). Yahoo's `.info` is flaky, so a run can leave gaps — "
-               "**shares/market cap come from Yahoo, not screener.in** (screener gives only "
-               "sector/industry). Use the button below to re-pull **only** the symbols still "
-               "missing shares/market cap.")
+               "(a slow Yahoo `.info` pull). **Shares/market cap are Yahoo-first with a screener.in "
+               "fallback**: Yahoo has no fundamentals for a chunk of NSE microcaps, so for those the "
+               "cap comes from screener.in (implied shares × today's price; `shares_source=screener`). "
+               "The button below re-pulls Yahoo `.info` for the still-missing symbols; the screener "
+               "fallback then covers whatever Yahoo can't.")
     if mc_missing:
-        st.warning(f"⚠️ {mc_missing} symbol(s) currently have no market cap — likely a flaky "
-                   "Saturday `.info` pull. Retry below.")
+        st.warning(f"⚠️ {mc_missing} symbol(s) currently have no market cap — retry below "
+                   "(and the screener fallback will cover any Yahoo can't supply).")
     if st.button(f"♻️ Retry missing market caps{f' ({mc_missing})' if mc_missing else ''}",
                  width="stretch",
                  disabled=(not unlocked) or in_progress or cooling or not mc_missing,
@@ -1099,7 +1161,7 @@ def page_watchlists():
               help="Commit all watchlists to the repo so every viewer sees them.")
     if s2.button("↻ Reload", width="stretch",
                  help="Discard unsaved edits and reload the shared lists from the repo."):
-        for k in ("watchlists", "wl_dirty"):
+        for k in ("watchlists", "wl_dirty", "wl_touched"):
             st.session_state.pop(k, None)
         st.session_state["_wl_status"] = "↻ Reloaded the shared lists from the repo."
         st.rerun()
@@ -1115,11 +1177,15 @@ def page_watchlists():
         st.info("No watchlists yet. Create one above (e.g. your name and your dad’s).")
         return
 
+    active = _active_list()
+    st.caption(f"🎯 Active list: **{active}** — in-row ☆ buttons add here. "
+               "Change it in the sidebar (**Active watchlist**).")
     known = set(df["symbol"].astype(str))
     for name in list(data):
         syms = data[name]
         h1, h2 = st.columns([4, 1])
-        h1.subheader(f"{name}  ·  {len(syms)}")
+        h1.subheader(f"{'🎯 ' if name == active else ''}{name}  ·  {len(syms)}"
+                     + ("  _(active)_" if name == active else ""))
         h2.button("🗑️ Delete list", key=f"wldel_{name}", width="stretch",
                   on_click=wl_delete_list, args=(name,))
         present = df[df["symbol"].isin(syms)]

@@ -1,13 +1,13 @@
 {
-  "mode": "recover-fund",
-  "generated_at_utc": "2026-10-05T19:07:35+00:00",
-  "duration_min": 1.1,
+  "mode": "retag",
+  "generated_at_utc": "2026-10-05T19:30:54+00:00",
+  "duration_min": 0.0,
   "asof": "2026-10-05",
-  "universe": 2572,
+  "universe": 2568,
   "rows": 2568,
   "history_retrieved": 2568,
-  "history_missing": 4,
-  "market_cap_present": 2455,
+  "history_missing": 0,
+  "market_cap_present": 2568,
   "sector_present": 2567,
   "full_history": 2181,
   "cap_tiers": {
@@ -15,14 +15,7 @@
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [
-    "ACEVECTOR",
-    "GERMAN",
-    "ORIENTCABL",
-    "RUNWALENTR"
-  ],
-  "added_type": "fundamentals",
-  "recovered": 13,
-  "missing_before": 126,
-  "summary": "Retry-missing fundamentals: re-pulled 126 symbols from Yahoo, recovered shares/market cap for 13; market cap now 2455/2568."
+  "missing_symbols": [],
+  "added_type": "classification",
+  "summary": "Re-tagged sector/industry from screener.in \u2014 2567/2568 symbols now carry a screener classification."
 }

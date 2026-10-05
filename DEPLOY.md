@@ -55,6 +55,12 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   redeploys the app (~1 min) — that's why it's an explicit Save, not auto-commit per click. Needs the
   `gh_token` to have **Contents: write** (see below); without it Save writes the local file only.
   **↻ Reload** discards unsaved edits and re-pulls the shared lists.
+  - **Active list:** pick it in the sidebar (**Active watchlist**); it's also shown with a 🎯 marker on
+    the page. Every in-row ☆ button and the detail-page star add to *that* list.
+  - **Simultaneous editors are safe:** Save doesn't blind-overwrite the file. It re-reads the live repo
+    copy and overwrites **only the lists you touched** this session, so if you and your dad both edit at
+    once (your list vs his), neither loses the other's changes. Editing the *same* list at the same
+    instant is still last-writer-wins (rare); a dead-heat save returns a "click Save again" notice.
 - **🔄 Data refresh** — trigger the price pull and see coverage counts (below).
 - Every view has a **cascading taxonomy filter**: pick any tier and the others constrain to match;
   pick a deep grain (e.g. *Shipping*) and the grains above it auto-fill to its parents.
@@ -68,12 +74,17 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   rapid clicks can't trigger Yahoo rate-limiting. **Retry missing records** (`recover`) re-pulls
   only the symbols missing from the last snapshot. Buttons appear only when a token is configured
   (below); otherwise the view is a read-only notice.
-- **Shares / market cap — from Yahoo (`.info`), automatic every Saturday.** Runs on cron, no button;
-  result lands in the dashboard's Fundamentals box. Market cap = daily price × shares, so it's current
-  every price pull. **Yahoo `.info` is flaky** — a Saturday run can leave ~100 symbols with no shares/
-  market cap. **Retry missing market caps** (`recover-fund`) re-pulls `.info` for *only* those symbols,
-  forcing past the 7-day cache (which otherwise stamps even an empty result "fresh" and re-skips it).
-  Screener.in supplies **only** sector/industry — never shares or market cap.
+- **Shares / market cap — Yahoo (`.info`) first, screener.in as fallback.** Automatic every Saturday
+  (cron, no button); result lands in the dashboard's Fundamentals box. Market cap = daily price × shares,
+  so it's current every price pull. **Yahoo `.info` has no fundamentals for a large chunk of NSE microcaps**
+  (a full fresh pull returns shares for only ~10 of ~126) — not flakiness, a structural gap. For those,
+  **screener.in supplies the market cap**: the sector scrape also captures each company's Market Cap +
+  Current Price and stores an *implied share count* (cap ÷ price) in `data/screener_sectors.csv`, and
+  `build.py` recomputes a daily-fresh cap = today's price × those shares for any symbol Yahoo left blank
+  (`shares_source="screener"`). Result: market-cap coverage is ~100%. **Retry missing market caps**
+  (`recover-fund`) still re-pulls Yahoo `.info` for the missing symbols (forcing past the 7-day cache);
+  the screener fallback then fills whatever Yahoo still can't. To refresh the screener caps/shares,
+  re-run `python -m pipeline.screener_sectors` (it re-fetches any symbol lacking a cap).
 - **Sector/industry — automatic.** The daily price pull scrapes screener.in for any brand-new
   listing; existing classifications are reused from the committed map.
 - **Coverage counts** (OHLCV X/2564, market cap, sector, full-history, missing list) come from
@@ -112,11 +123,12 @@ streamlit run dashboard/app.py       # view locally
 ```
 
 ## Known limitations (honest)
-- Some symbols miss **shares/market cap** on Yahoo (renames/demergers: ZOMATO→ETERNAL, or just a
-  flaky `.info` call). They still get price/momentum from history; market-cap-dependent stages may
-  drop them. **Transient gaps are recoverable** with the Fundamentals **Retry missing market caps**
-  button (`recover-fund`); genuine renames stay missing until the ticker resolves. Sector/industry
-  is independent of this (screener.in), so classification coverage is ~99.9%.
+- **Market-cap coverage is ~100%** now that screener.in backfills the microcaps Yahoo `.info` can't
+  supply (see refresh section). Residual gaps are only brand-new tickers screener hasn't indexed yet or
+  genuine renames/demergers (ZOMATO→ETERNAL) — those still get price/momentum from history and self-heal
+  once the ticker resolves + the next screener scrape runs. Screener caps are refreshed by re-running
+  `python -m pipeline.screener_sectors`; they're point-in-time shares, so the daily cap stays fresh
+  (price × shares) but a corporate action (split/bonus) needs a re-scrape to correct the share count.
 - Corporate-actions ledger (`corp_actions.parquet`) + events report are **not produced yet** —
   the dashboard's Events tab degrades cleanly (shows "none recorded"). Splits/bonuses are
   silently price-adjusted (`auto_adjust=True`) but not surfaced as events. Follow-up work.

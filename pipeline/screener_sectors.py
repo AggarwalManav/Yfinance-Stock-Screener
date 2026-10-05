@@ -26,7 +26,12 @@ import config
 _UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36")
 _TIERS = ("Broad Sector", "Sector", "Broad Industry", "Industry")
-_COLS = ["symbol", "broad_sector", "sector", "broad_industry", "industry", "fetched_at"]
+# scr_market_cap_cr + scr_shares let build.py fall back to screener's market cap for the NSE
+# microcaps Yahoo .info has no shares/marketCap for (a large chunk of the universe). We store an
+# IMPLIED share count (market cap / price at scrape time) rather than the cap itself, so the daily
+# snapshot recomputes a fresh cap = daily price × shares — same path as the Yahoo-shares case.
+_COLS = ["symbol", "broad_sector", "sector", "broad_industry", "industry",
+         "scr_market_cap_cr", "scr_shares", "fetched_at"]
 # the classification breadcrumb: <a href="/market/IN.../" ... title="Sector">Financial Services</a>
 _LINK_RE = re.compile(
     r'<a href="/market/IN[^"]+"[^>]*title="(Broad Sector|Sector|Broad Industry|Industry)"[^>]*>'
@@ -37,19 +42,33 @@ def _slugcol(tier):
     return tier.lower().replace(" ", "_")
 
 
+def _num_after(label, text):
+    """The number from screener's top-ratios list for a given label (e.g. 'Market Cap' -> 1388.0,
+    'Current Price' -> 1625.0). Indian comma-grouping stripped. None if absent."""
+    m = re.search(r'<span class="name">\s*' + re.escape(label) +
+                  r'\s*</span>.*?<span class="number">\s*([\d,]+(?:\.\d+)?)\s*</span>', text, re.S)
+    return float(m.group(1).replace(",", "")) if m else None
+
+
 def fetch_one(session, symbol):
-    """Return {broad_sector, sector, broad_industry, industry} for a symbol, or {} if the page
-    has no classification (brand-new IPOs) / symbol unknown to screener. Raises on HTTP 429 so
-    the caller can back off."""
+    """Return {broad_sector, sector, broad_industry, industry, scr_market_cap_cr, scr_shares} for
+    a symbol, or {} if the page carries neither a classification nor a market cap (unknown/new
+    symbol). Raises on HTTP 429 so the caller can back off."""
     r = session.get(f"https://www.screener.in/company/{symbol}/", timeout=15)
     if r.status_code == 429:
         raise RuntimeError("429")
     if not r.ok:
         return {}
     found = {html.unescape(t): html.unescape(v.strip()) for t, v in _LINK_RE.findall(r.text)}
-    if not found:
+    mc = _num_after("Market Cap", r.text)          # ₹ Cr
+    price = _num_after("Current Price", r.text)
+    shares = round(mc * 1e7 / price) if (mc and price) else None
+    if not found and mc is None:
         return {}
-    return {_slugcol(t): found.get(t, "") for t in _TIERS}
+    out = {_slugcol(t): found.get(t, "") for t in _TIERS}
+    out["scr_market_cap_cr"] = mc if mc is not None else ""
+    out["scr_shares"] = shares if shares is not None else ""
+    return out
 
 
 def _load_existing():
@@ -69,7 +88,10 @@ def refresh(symbols, pace=1.0, force=False, save_every=25, max_backoff=5):
     `force`. Saves incrementally every `save_every` fetches so a long run is crash-safe.
     Returns a summary dict."""
     rows = {} if force else _load_existing()
-    todo = [s for s in symbols if s not in rows]
+    # re-fetch a symbol if it's unseen OR we don't yet have its market cap (the mcap columns were
+    # added after the first scrape, so classified-but-capless symbols still need a visit).
+    todo = [s for s in symbols
+            if s not in rows or not str(rows[s].get("scr_market_cap_cr", "")).strip()]
     print(f"[screener] {len(rows)} already classified · {len(todo)} to fetch", flush=True)
     session = requests.Session()
     session.headers.update({"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"})
