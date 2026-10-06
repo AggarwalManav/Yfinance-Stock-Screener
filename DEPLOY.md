@@ -67,6 +67,11 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
 - **🔄 Data refresh** — trigger the price pull and see coverage counts (below).
 - Every view has a **cascading taxonomy filter**: pick any tier and the others constrain to match;
   pick a deep grain (e.g. *Shipping*) and the grains above it auto-fill to its parents.
+- Every view also has a **"Listed within last N" filter** (type a number + months/years; 0 = off) to
+  surface recent listings. `listing_date` = the first day Yahoo has prices (part of the OHLCV pull,
+  **not** `.info`) — exact for recent IPOs; for very old stocks it's "first date Yahoo has data",
+  which can post-date the true listing. It's **sticky**: computed once per symbol and carried forward
+  on every pull (only new symbols get a fresh value), so it never drifts.
 - Sector/industry comes **entirely from screener.in** (India-correct, 4-tier) — no Yahoo, no toggle.
 - Tables are native `st.dataframe`; click a row to open a stock's detail page (which shows 52-week
   **and** all-time high/low, % above each low, and clickable same-tier rivals).

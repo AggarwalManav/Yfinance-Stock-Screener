@@ -559,8 +559,23 @@ def taxonomy_filter(d, key, with_cap=True):
         capopts = sorted(_apply(exclude="cap_tag")["cap_tag"].dropna().astype(str).unique())
         boxes[-1].multiselect("Cap tier", capopts, key=kcap)
 
+    # listing-age filter: keep only stocks listed within the last N months/years. Age comes from
+    # the first bar of the Yahoo OHLCV history (first_trade_date), so it's exact for recent IPOs.
+    age_days_sel = None
+    if "listing_age_days" in d.columns:
+        a1, a2 = st.columns([1, 1])
+        age_n = a1.number_input("Listed within last", min_value=0, step=1, key=f"tax_{key}_agen_{n}",
+                                help="0 = no listing-date filter. Based on the first day Yahoo has "
+                                     "prices (= listing date for recent IPOs).")
+        age_u = a2.selectbox("unit", ["months", "years"], key=f"tax_{key}_ageu_{n}")
+        if age_n and age_n > 0:
+            age_days_sel = int(age_n) * (365 if age_u == "years" else 30)
+
     out = _apply()
-    active = any(sel.get(c) for c, _ in tiers) or bool(cap_sel)
+    if age_days_sel is not None:
+        age = pd.to_numeric(out["listing_age_days"], errors="coerce")
+        out = out[age.notna() & (age <= age_days_sel)]
+    active = any(sel.get(c) for c, _ in tiers) or bool(cap_sel) or (age_days_sel is not None)
     if active:
         # inferred full path(s)
         paths = (out[[c for c, _ in tiers]].astype(str).drop_duplicates()
@@ -686,6 +701,13 @@ def render_detail(symbol):
         st.write(f"Shares outstanding: **{row.get('shares_used'):,.0f}**"
                  + (f"  (source: {src})" if src else "")
                  if pd.notna(row.get("shares_used")) else "Shares: —")
+        ld, age = row.get("listing_date"), row.get("listing_age_days")
+        if pd.notna(ld):
+            ago = (f"~{age / 365:.1f} yr ago" if pd.notna(age) and age >= 365
+                   else f"~{int(age / 30)} mo ago" if pd.notna(age) else "")
+            st.write(f"Listing date: **{str(ld)[:10]}**"
+                     + (f"  ·  {ago}" if ago else "")
+                     + "  _(first day Yahoo has prices)_")
 
         st.subheader("Hierarchy")
         st.write(row.get("hierarchy", f"{row.get('sector')} › {row.get('industry')}"))

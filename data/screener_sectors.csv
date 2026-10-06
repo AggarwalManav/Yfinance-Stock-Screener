@@ -42,7 +42,7 @@ ACCELYA,Information Technology,Information Technology,IT - Software,Computers - 
 ACCURACY,Services,Services,Transport Services,Logistics Solution Provider,,,2026-10-03T09:45:16.079958+00:00
 ACE,Industrials,Capital Goods,"Agricultural, Commercial & Construction Vehicles",Construction Vehicles,,,2026-10-03T09:45:17.171046+00:00
 ACEINTEG,Services,Services,Commercial Services & Supplies,Diversified Commercial Services,,,2026-10-03T09:45:18.251309+00:00
-ACEVECTOR,,,,,,,2026-10-03T09:45:19.311068+00:00
+ACEVECTOR,Consumer Discretionary,Consumer Services,Retailing,E-Retail/ E-Commerce,1438.0,544696970,2026-10-06T07:16:56.259441+00:00
 ACGL,Consumer Discretionary,Automobile and Auto Components,Auto Components,Auto Components & Equipments,1015.0,6030897.0,2026-10-05T19:17:05.242129+00:00
 ACI,Commodities,Chemicals,Chemicals & Petrochemicals,Specialty Chemicals,,,2026-10-03T09:45:21.476347+00:00
 ACL,Commodities,Construction Materials,Cement & Cement Products,Cement & Cement Products,,,2026-10-03T09:45:22.558998+00:00
@@ -787,7 +787,7 @@ GENESYS,Information Technology,Information Technology,IT - Services,IT Enabled S
 GENUSPAPER,Commodities,Forest Materials,"Paper, Forest & Jute Products",Paper & Paper Products,,,2026-10-03T10:00:04.684609+00:00
 GENUSPOWER,Industrials,Capital Goods,Electrical Equipment,Other Electrical Equipment,,,2026-10-03T10:00:25.835521+00:00
 GEOJITFSL,Financial Services,Financial Services,Capital Markets,Stockbroking & Allied,,,2026-10-03T10:00:26.917888+00:00
-GERMAN,,,,,,,2026-10-03T10:00:27.978180+00:00
+GERMAN,Industrials,Capital Goods,Industrial Products,Iron & Steel Products,934.0,75322581,2026-10-06T07:16:57.337228+00:00
 GESHIP,Services,Services,Transport Services,Shipping,,,2026-10-03T10:00:29.065292+00:00
 GFLLIMITED,Financial Services,Financial Services,Finance,Holding Company,,,2026-10-03T10:00:30.151679+00:00
 GFSTEELS,Industrials,Capital Goods,Industrial Products,Iron & Steel Products,,,2026-10-03T10:00:31.234455+00:00
@@ -1638,7 +1638,7 @@ ORCHPHARMA,Healthcare,Healthcare,Pharmaceuticals & Biotechnology,Pharmaceuticals
 ORICONENT,Industrials,Capital Goods,Industrial Products,Packaging,,,2026-10-03T10:17:29.329101+00:00
 ORIENTALTL,Consumer Discretionary,Consumer Durables,Consumer Durables,Granites & Marbles,,,2026-10-03T10:17:30.423795+00:00
 ORIENTBELL,Consumer Discretionary,Consumer Durables,Consumer Durables,Ceramics,,,2026-10-03T10:17:31.517997+00:00
-ORIENTCABL,,,,,,,2026-10-03T10:17:32.582489+00:00
+ORIENTCABL,Telecommunication,Telecommunication,Telecom -  Equipment & Accessories,Telecom -  Equipment & Accessories,4131.0,113801653,2026-10-06T07:16:58.404591+00:00
 ORIENTCEM,Commodities,Construction Materials,Cement & Cement Products,Cement & Cement Products,,,2026-10-03T10:17:33.662200+00:00
 ORIENTCER,Industrials,Capital Goods,Industrial Products,Electrodes & Refractories,,,2026-10-03T10:17:34.749933+00:00
 ORIENTELEC,Consumer Discretionary,Consumer Durables,Consumer Durables,Household Appliances,,,2026-10-03T10:17:35.841916+00:00
@@ -1916,7 +1916,7 @@ RUBYMILLS,Consumer Discretionary,Textiles,Textiles & Apparels,Other Textile Prod
 RUCHINFRA,Services,Services,Commercial Services & Supplies,Diversified Commercial Services,,,2026-10-03T10:23:12.177068+00:00
 RUCHIRA,Commodities,Forest Materials,"Paper, Forest & Jute Products",Paper & Paper Products,,,2026-10-03T10:23:13.255949+00:00
 RUDRA,Industrials,Capital Goods,Industrial Products,Iron & Steel Products,,,2026-10-03T10:23:14.336994+00:00
-RUNWALENTR,,,,,,,2026-10-03T10:23:15.397094+00:00
+RUNWALENTR,Consumer Discretionary,Realty,Realty,"Residential, Commercial Projects",4345.0,147789116,2026-10-06T07:16:59.482233+00:00
 RUPA,Consumer Discretionary,Textiles,Textiles & Apparels,Garments & Apparels,,,2026-10-03T10:23:16.480872+00:00
 RUSHIL,Consumer Discretionary,Consumer Durables,Consumer Durables,Plywood Boards/ Laminates,,,2026-10-03T10:23:17.565732+00:00
 RUSTOMJEE,Consumer Discretionary,Realty,Realty,"Residential, Commercial Projects",,,2026-10-03T10:23:18.645245+00:00

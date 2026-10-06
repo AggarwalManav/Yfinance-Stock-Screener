@@ -83,6 +83,13 @@ def _per_symbol(sym, h):
         "pct_from_low_all": round((price / low_all - 1) * 100, 2) if low_all else None,
         "high_all_date": _d(h["high"].idxmax()) if n else None,
         "low_all_date": _d(h["low"].idxmin()) if n else None,
+        # listing_date = the FIRST bar of the Yahoo OHLCV history (not .info). Exact for recent
+        # IPOs; for very old stocks it's "first date Yahoo has prices", which can post-date the
+        # true listing. Made STICKY in the daily build (see apply_sticky_listing) so it's computed
+        # once per symbol and never recomputed/drifts. listing_age_days drives the "listed within
+        # last N" filter.
+        "listing_date": _d(h.index[0]) if n else None,
+        "listing_age_days": int((h.index[-1] - h.index[0]).days) if n else None,
         "history_days": n,
         "full_history": bool(n >= config.MIN_FULL_HISTORY_DAYS),
     }
@@ -151,6 +158,26 @@ def retag(existing: pd.DataFrame) -> pd.DataFrame:
     Yahoo pull (classification is static and price-independent). Recomputes cross-sectional fields
     since sector grouping may change."""
     return _cross_section(_apply_taxonomy(existing))
+
+
+def apply_sticky_listing(df: pd.DataFrame, prior: pd.DataFrame) -> pd.DataFrame:
+    """Listing date is static, so compute it ONCE and keep it: for every symbol the prior snapshot
+    already has a listing_date for, carry that value forward unchanged; only symbols missing one
+    (brand-new to the dataset) take the freshly-computed OHLCV first-bar date. This makes the fill
+    incremental and stops the date drifting if Yahoo's history depth shifts. listing_age_days is
+    then recomputed from the (sticky) listing_date vs today's asof so the 'listed within N' filter
+    stays current."""
+    df = df.copy()
+    if prior is not None and "listing_date" in prior.columns:
+        pmap = (prior.dropna(subset=["listing_date"]).drop_duplicates("symbol")
+                .set_index("symbol")["listing_date"])
+        keep = df["symbol"].map(pmap)
+        df["listing_date"] = keep.where(keep.notna(), df.get("listing_date"))
+    if "listing_date" in df.columns:
+        age = (pd.to_datetime(df["asof"], errors="coerce")
+               - pd.to_datetime(df["listing_date"], errors="coerce")).dt.days
+        df["listing_age_days"] = age.astype("Int64")
+    return df
 
 
 def _fill_screener_mcap(df: pd.DataFrame) -> pd.DataFrame:
@@ -253,7 +280,9 @@ def build_fund_recovered(existing: pd.DataFrame, fund: pd.DataFrame) -> pd.DataF
 
 
 def build_and_save(hist: dict, fund: pd.DataFrame) -> pd.DataFrame:
+    prior = pd.read_parquet(config.SNAPSHOT) if config.SNAPSHOT.exists() else None
     df = build(hist, fund)
+    df = apply_sticky_listing(df, prior)   # keep existing listing dates; only fill new symbols
     df.to_parquet(config.SNAPSHOT, index=False)
     print(f"[build] wrote {len(df)} rows x {len(df.columns)} cols -> {config.SNAPSHOT}")
     return df

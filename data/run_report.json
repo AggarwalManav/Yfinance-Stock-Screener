@@ -1,21 +1,30 @@
 {
-  "mode": "retag",
-  "generated_at_utc": "2026-10-05T19:30:54+00:00",
-  "duration_min": 0.0,
-  "asof": "2026-10-05",
+  "mode": "daily",
+  "generated_at_utc": "2026-10-06T07:14:48+00:00",
+  "duration_min": 41.7,
+  "asof": "2026-10-06",
   "universe": 2568,
-  "rows": 2568,
-  "history_retrieved": 2568,
-  "history_missing": 0,
-  "market_cap_present": 2568,
-  "sector_present": 2567,
-  "full_history": 2181,
+  "rows": 2566,
+  "history_retrieved": 2566,
+  "history_missing": 2,
+  "market_cap_present": 2566,
+  "sector_present": 2565,
+  "full_history": 2176,
   "cap_tiers": {
-    "small": 2318,
+    "small": 2316,
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [],
-  "added_type": "classification",
-  "summary": "Re-tagged sector/industry from screener.in \u2014 2567/2568 symbols now carry a screener classification."
+  "missing_symbols": [
+    "SHAHINVEST",
+    "SRIT"
+  ],
+  "added_type": "OHLCV",
+  "universe_delta": {
+    "total": 2568,
+    "n_added": 0,
+    "n_removed": 0,
+    "added": []
+  },
+  "summary": "Daily: OHLCV for 2566/2568 \u00b7 market cap 2566 \u00b7 sector 2565 \u00b7 full 52w-history 2176. Universe refreshed: +0 new / -0 delisted (now 2568)."
 }
