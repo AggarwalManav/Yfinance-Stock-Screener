@@ -461,6 +461,25 @@ if "basic_industry" in df.columns and "market_cap_cr" in df.columns:
                     .groupby("peer_code")["symbol"].first())
     df["peer_leader"] = df["peer_code"].map(_peer_leader)
 
+# Upside-to-52w-high + 52w-high-vs-all-time-high relationship. All derived from already-stored
+# columns (price, high_52w_calc, high_all_calc, high_52w_date, high_all_date), so this needs no
+# re-pull and is correct on the cloud snapshot too.
+#   upside_to_52wh  = how far today's price is BELOW the 52-week high (% it would gain to reach it)
+#   is_52wh_ath     = the 52-week high IS the all-time high (a lifetime peak was set in the last year)
+#   ath_gap_years   = years between the all-time-high date and the 52-week-high date (0 if ATH is recent)
+if {"price", "high_52w_calc"} <= set(df.columns):
+    _price = pd.to_numeric(df["price"], errors="coerce")
+    _h52 = pd.to_numeric(df["high_52w_calc"], errors="coerce")
+    df["upside_to_52wh"] = ((_h52 / _price - 1) * 100).round(2)
+    if "high_all_calc" in df.columns:
+        _hall = pd.to_numeric(df["high_all_calc"], errors="coerce")
+        # ATH >= 52w high always; equal (within rounding) ⇒ the 52w high is the all-time high
+        df["is_52wh_ath"] = (_h52 >= _hall - 0.01) & _h52.notna() & _hall.notna()
+    if {"high_52w_date", "high_all_date"} <= set(df.columns):
+        _d52 = pd.to_datetime(df["high_52w_date"], errors="coerce")
+        _dall = pd.to_datetime(df["high_all_date"], errors="coerce")
+        df["ath_gap_years"] = ((_d52 - _dall).dt.days / 365.0).round(2)
+
 st.session_state.setdefault("detail_symbol", None)
 st.session_state.setdefault("nonce", 0)   # bumped on Back -> clears table selections
 
@@ -478,12 +497,13 @@ def close_detail():
 
 # ---------------------------------------------------------- table rendering
 _MOMENTUM_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "high_52w_calc",
-                  "up_days_5", "daily_ret_5", "daily_volume", "weekly_avg_volume",
+                  "upside_to_52wh", "up_days_5", "daily_ret_5", "daily_volume", "weekly_avg_volume",
                   "market_cap_cr", "cap_tag", "sector", "mcap_rank_overall"]
 _UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "cap_tag", "market_cap_cr",
                   "mcap_rank_overall", "sector", "industry", "up_days_5",
-                  "daily_volume", "weekly_avg_volume", "high_52w_calc", "low_52w_calc",
-                  "pct_from_low_52w", "high_all_calc", "low_all_calc", "pct_from_low_all"]
+                  "daily_volume", "weekly_avg_volume", "high_52w_calc", "upside_to_52wh",
+                  "low_52w_calc", "pct_from_low_52w", "high_all_calc", "low_all_calc",
+                  "pct_from_low_all"]
 _COL_CFG = {
     "company_name": st.column_config.TextColumn("Company"),
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
@@ -495,6 +515,7 @@ _COL_CFG = {
     "price": st.column_config.NumberColumn("Price", format="%.2f"),
     "low_52w_calc": st.column_config.NumberColumn("52w low", format="%.2f"),
     "high_52w_calc": st.column_config.NumberColumn("52w high", format="%.2f"),
+    "upside_to_52wh": st.column_config.NumberColumn("% to 52w high", format="%.2f%%"),
     "pct_from_low": st.column_config.NumberColumn("% above 52w low", format="%.2f%%"),
     "pct_from_low_52w": st.column_config.NumberColumn("% above 52w low", format="%.2f%%"),
     "low_all_calc": st.column_config.NumberColumn("All-time low", format="%.2f"),
@@ -580,17 +601,59 @@ def taxonomy_filter(d, key, with_cap=True):
         if min_n and min_n > 0:
             age_min_days = int(min_n) * (365 if min_u == "years" else 30)
 
+    # upside + 52w-high-vs-all-time-high filters (all off at their defaults)
+    #   min upside %         → keep stocks whose 52w high is at least this % above today's price
+    #   "52w high = ATH"     → keep only stocks whose 52w high IS their all-time high
+    #   ATH→52wH gap (yrs)   → two-sided band on years between the ATH date and the 52w-high date
+    up_sel = gap_min = gap_max = None
+    ath_only = False
+    if "upside_to_52wh" in d.columns:
+        b1, b2, b3, b4 = st.columns([1.3, 1.1, 1.0, 0.9])
+        up_n = b1.number_input("Min upside to 52w high (%)", min_value=0.0, step=1.0,
+                               key=f"tax_{key}_up_{n}",
+                               help="Keep stocks whose 52-week high is at least this % above "
+                                    "today's price (the room to re-test the high). 0 = off.")
+        ath_only = b2.checkbox("52w high = all-time high", key=f"tax_{key}_ath_{n}",
+                               help="Only stocks whose 52-week high IS their all-time high — i.e. "
+                                    "they set a lifetime peak within the last year.")
+        gmin = b3.number_input("ATH→52wH gap ≥ (yrs)", min_value=0.0, step=0.5,
+                               key=f"tax_{key}_gmin_{n}",
+                               help="Years between the all-time-high date and the 52-week-high "
+                                    "date (0 if the ATH is recent). 0 = no lower bound.")
+        gmax = b4.number_input("…and ≤ (yrs)", min_value=0.0, step=0.5, key=f"tax_{key}_gmax_{n}",
+                               help="Upper bound on that gap. 0 = no upper limit.")
+        if up_n and up_n > 0:
+            up_sel = float(up_n)
+        if gmin and gmin > 0:
+            gap_min = float(gmin)
+        if gmax and gmax > 0:
+            gap_max = float(gmax)
+
     out = _apply()
+    keep = pd.Series(True, index=out.index)
     if age_max_days is not None or age_min_days is not None:
         age = pd.to_numeric(out["listing_age_days"], errors="coerce")
-        keep = age.notna()
+        keep &= age.notna()
         if age_max_days is not None:
             keep &= age <= age_max_days
         if age_min_days is not None:
             keep &= age >= age_min_days
-        out = out[keep]
+    if up_sel is not None and "upside_to_52wh" in out.columns:
+        keep &= pd.to_numeric(out["upside_to_52wh"], errors="coerce") >= up_sel
+    if ath_only and "is_52wh_ath" in out.columns:
+        keep &= out["is_52wh_ath"].fillna(False).astype(bool)
+    if (gap_min is not None or gap_max is not None) and "ath_gap_years" in out.columns:
+        gap = pd.to_numeric(out["ath_gap_years"], errors="coerce")
+        keep &= gap.notna()
+        if gap_min is not None:
+            keep &= gap >= gap_min
+        if gap_max is not None:
+            keep &= gap <= gap_max
+    out = out[keep]
     active = (any(sel.get(c) for c, _ in tiers) or bool(cap_sel)
-              or age_max_days is not None or age_min_days is not None)
+              or age_max_days is not None or age_min_days is not None
+              or up_sel is not None or bool(ath_only)
+              or gap_min is not None or gap_max is not None)
     if active:
         # inferred full path(s)
         paths = (out[[c for c, _ in tiers]].astype(str).drop_duplicates()
@@ -752,6 +815,16 @@ def render_detail(symbol):
         st.caption(f"“Current vs” = how the current price (₹{cur:,.2f}) sits relative to each "
                    "level: positive = above (e.g. above a low), negative = below (e.g. below a high)."
                    if pd.notna(cur) else "")
+        up = row.get("upside_to_52wh")
+        if pd.notna(up):
+            st.write(f"Upside to 52-week high: **{up:+.2f}%**"
+                     + ("  — already at/above its 52w high" if up <= 0 else ""))
+        if row.get("is_52wh_ath"):
+            st.write("🏔️ Its 52-week high **is** its all-time high (lifetime peak in the last year).")
+        else:
+            gap = row.get("ath_gap_years")
+            if pd.notna(gap) and gap > 0:
+                st.write(f"All-time high was set **~{gap:.1f} yr** before the 52-week high.")
         hd = row.get("history_days")
         if pd.notna(hd) and not row.get("full_history", True):
             st.info(f"⚠️ Short history: only {int(hd)} trading days "
