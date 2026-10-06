@@ -865,7 +865,12 @@ def _render_top5(ind_df, key):
     'Near 52w low' pill, and row-click → the stock's detail page."""
     t = ind_df.sort_values("market_cap_cr", ascending=False).head(5).reset_index(drop=True)
     symbols = t["symbol"].tolist()          # display order -> for click mapping
-    t["Rank"] = range(1, len(t) + 1)
+    # Rank = the REAL within-peer-group rank (mcap_rank_in_peer, computed once over the whole
+    # universe), NOT a 1..N serial over the filtered rows — otherwise a listing-age/cap filter
+    # would relabel a stock that's really #40 in its peer group as "#1". Falls back to a serial
+    # only if the stored rank is somehow absent.
+    t["Rank"] = (pd.to_numeric(t.get("mcap_rank_in_peer"), errors="coerce").astype("Int64")
+                 if "mcap_rank_in_peer" in t.columns else range(1, len(t) + 1))
     t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
     show = (t[["Rank", "symbol", "company_name", "market_cap_cr", "price", "low_52w_calc",
                "high_52w_calc", "pct_from_low", "Alert"]]
