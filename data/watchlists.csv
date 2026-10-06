@@ -2,19 +2,14 @@ list_name,symbol
 Manav,SWIGGY
 Manav,VIKRAMSOLR
 Manav,JIOFIN
-Manav,ALGOQUANT
 Manav,MEDIASSIST
 Manav,JKTYRE
 Manav,ABFRL
 Manav,QUICKHEAL
-Manav,CPEDU
 Manav,WAKEFIT
 Manav,WAAREERTL
 Manav,JAINREC
 Manav,VEDL
-Manav,INOXWIND
-Manav,AVANTIFEED
-Manav,INOXGREEN
 Manav,SUZLON
 Rajan,VOLTAS
 Rajan,MAZDOCK
@@ -38,3 +33,7 @@ Speculated,VISL
 Speculated,BIKAJI
 Speculated,INOXWIND
 Speculated,KEC
+Speculated,AVANTIFEED
+Speculated,INOXGREEN
+Speculated,ALGOQUANT
+Speculated,CPEDU
