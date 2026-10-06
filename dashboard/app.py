@@ -602,13 +602,12 @@ def taxonomy_filter(d, key, with_cap=True):
             age_min_days = int(min_n) * (365 if min_u == "years" else 30)
 
     # upside + 52w-high-vs-all-time-high filters (all off at their defaults)
-    #   min upside %         → keep stocks whose 52w high is at least this % above today's price
-    #   "52w high = ATH"     → keep only stocks whose 52w high IS their all-time high
-    #   ATH→52wH gap (yrs)   → two-sided band on years between the ATH date and the 52w-high date
-    up_sel = gap_min = gap_max = None
+    #   min upside %     → keep stocks whose 52w high is at least this % above today's price
+    #   "52w high = ATH" → keep only stocks whose 52w high IS their all-time high
+    up_sel = None
     ath_only = False
     if "upside_to_52wh" in d.columns:
-        b1, b2, b3, b4 = st.columns([1.3, 1.1, 1.0, 0.9])
+        b1, b2 = st.columns([1.3, 1.1], vertical_alignment="bottom")
         up_n = b1.number_input("Min upside to 52w high (%)", min_value=0.0, step=1.0,
                                key=f"tax_{key}_up_{n}",
                                help="Keep stocks whose 52-week high is at least this % above "
@@ -616,18 +615,8 @@ def taxonomy_filter(d, key, with_cap=True):
         ath_only = b2.checkbox("52w high = all-time high", key=f"tax_{key}_ath_{n}",
                                help="Only stocks whose 52-week high IS their all-time high — i.e. "
                                     "they set a lifetime peak within the last year.")
-        gmin = b3.number_input("ATH→52wH gap ≥ (yrs)", min_value=0.0, step=0.5,
-                               key=f"tax_{key}_gmin_{n}",
-                               help="Years between the all-time-high date and the 52-week-high "
-                                    "date (0 if the ATH is recent). 0 = no lower bound.")
-        gmax = b4.number_input("…and ≤ (yrs)", min_value=0.0, step=0.5, key=f"tax_{key}_gmax_{n}",
-                               help="Upper bound on that gap. 0 = no upper limit.")
         if up_n and up_n > 0:
             up_sel = float(up_n)
-        if gmin and gmin > 0:
-            gap_min = float(gmin)
-        if gmax and gmax > 0:
-            gap_max = float(gmax)
 
     out = _apply()
     keep = pd.Series(True, index=out.index)
@@ -642,18 +631,10 @@ def taxonomy_filter(d, key, with_cap=True):
         keep &= pd.to_numeric(out["upside_to_52wh"], errors="coerce") >= up_sel
     if ath_only and "is_52wh_ath" in out.columns:
         keep &= out["is_52wh_ath"].fillna(False).astype(bool)
-    if (gap_min is not None or gap_max is not None) and "ath_gap_years" in out.columns:
-        gap = pd.to_numeric(out["ath_gap_years"], errors="coerce")
-        keep &= gap.notna()
-        if gap_min is not None:
-            keep &= gap >= gap_min
-        if gap_max is not None:
-            keep &= gap <= gap_max
     out = out[keep]
     active = (any(sel.get(c) for c, _ in tiers) or bool(cap_sel)
               or age_max_days is not None or age_min_days is not None
-              or up_sel is not None or bool(ath_only)
-              or gap_min is not None or gap_max is not None)
+              or up_sel is not None or bool(ath_only))
     if active:
         # inferred full path(s)
         paths = (out[[c for c, _ in tiers]].astype(str).drop_duplicates()
