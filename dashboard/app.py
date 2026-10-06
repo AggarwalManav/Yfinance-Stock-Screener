@@ -496,14 +496,15 @@ def close_detail():
 
 
 # ---------------------------------------------------------- table rendering
+# Canonical column order (per Manav's preferred layout): identity → price → 52w low/high →
+# upside, all together up front; metrics/volume/mcap in the middle; sector LAST.
 _MOMENTUM_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "high_52w_calc",
                   "upside_to_52wh", "up_days_5", "daily_ret_5", "daily_volume", "weekly_avg_volume",
-                  "market_cap_cr", "cap_tag", "sector", "mcap_rank_overall"]
-_UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "cap_tag", "market_cap_cr",
-                  "mcap_rank_overall", "sector", "industry", "up_days_5",
-                  "daily_volume", "weekly_avg_volume", "high_52w_calc", "upside_to_52wh",
-                  "low_52w_calc", "pct_from_low_52w", "high_all_calc", "low_all_calc",
-                  "pct_from_low_all"]
+                  "market_cap_cr", "cap_tag", "mcap_rank_overall", "sector"]
+_UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "high_52w_calc",
+                  "upside_to_52wh", "pct_from_low_52w", "high_all_calc", "low_all_calc",
+                  "pct_from_low_all", "up_days_5", "daily_volume", "weekly_avg_volume",
+                  "market_cap_cr", "cap_tag", "mcap_rank_overall", "industry", "sector"]
 _COL_CFG = {
     "company_name": st.column_config.TextColumn("Company"),
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
@@ -515,7 +516,7 @@ _COL_CFG = {
     "price": st.column_config.NumberColumn("Price", format="%.2f"),
     "low_52w_calc": st.column_config.NumberColumn("52w low", format="%.2f"),
     "high_52w_calc": st.column_config.NumberColumn("52w high", format="%.2f"),
-    "upside_to_52wh": st.column_config.NumberColumn("% to 52w high", format="%.2f%%"),
+    "upside_to_52wh": st.column_config.NumberColumn("Upside potential", format="%.2f%%"),
     "pct_from_low": st.column_config.NumberColumn("% above 52w low", format="%.2f%%"),
     "pct_from_low_52w": st.column_config.NumberColumn("% above 52w low", format="%.2f%%"),
     "low_all_calc": st.column_config.NumberColumn("All-time low", format="%.2f"),
@@ -607,7 +608,7 @@ def taxonomy_filter(d, key, with_cap=True):
     up_sel = None
     ath_only = False
     if "upside_to_52wh" in d.columns:
-        b1, b2 = st.columns([1.3, 1.1], vertical_alignment="bottom")
+        b1, _gap, b2 = st.columns([1.3, 0.25, 1.1], vertical_alignment="bottom")
         up_n = b1.number_input("Min upside to 52w high (%)", min_value=0.0, step=1.0,
                                key=f"tax_{key}_up_{n}",
                                help="Keep stocks whose 52-week high is at least this % above "
@@ -671,8 +672,13 @@ def clickable_table(stage_df, key, cols, sort_col="market_cap_cr", height=520, o
         hint = (" · use the active watchlist's button to add/remove a stock"
                 if labels is not None else "")
         st.caption("👆 Click a row to open its detail page" + hint + ".")
+    # bold the Upside-potential column (CSS only — values stay numeric so column_config still
+    # formats + sorts them). subset uses the RAW column name; the header label is set in _COL_CFG.
+    render = disp
+    if "upside_to_52wh" in disp.columns:
+        render = disp.style.set_properties(subset=["upside_to_52wh"], **{"font-weight": "bold"})
     ev = st.dataframe(
-        disp, key=f"{key}_{st.session_state.nonce}",
+        render, key=f"{key}_{st.session_state.nonce}",
         on_select="rerun" if on_click else "ignore",
         selection_mode="single-row", width="stretch", hide_index=True,
         height=height, column_config=cfg,
@@ -818,13 +824,17 @@ def render_detail(symbol):
         peer_df = peer_df.sort_values("market_cap_cr", ascending=False).head(15).reset_index(drop=True)
         if not peer_df.empty:
             rivals = (peer_df[["mcap_rank_in_peer", "symbol", "company_name", "price",
-                               "market_cap_cr", "low_52w_calc", "high_52w_calc"]]
+                               "low_52w_calc", "high_52w_calc", "upside_to_52wh", "market_cap_cr"]]
                       .rename(columns={"mcap_rank_in_peer": "Rank", "symbol": "Symbol",
                                        "company_name": "Company", "price": "Price",
-                                       "market_cap_cr": "Mkt Cap (Cr)",
-                                       "low_52w_calc": "52w low", "high_52w_calc": "52w high"}))
-            sty = rivals.style.format({"Price": "₹{:,.2f}", "Mkt Cap (Cr)": "{:,.0f}",
-                                       "52w low": "₹{:,.2f}", "52w high": "₹{:,.2f}"}, na_rep="—")
+                                       "low_52w_calc": "52w low", "high_52w_calc": "52w high",
+                                       "upside_to_52wh": "Upside potential",
+                                       "market_cap_cr": "Mkt Cap (Cr)"}))
+            sty = (rivals.style
+                   .format({"Price": "₹{:,.2f}", "Mkt Cap (Cr)": "{:,.0f}",
+                            "52w low": "₹{:,.2f}", "52w high": "₹{:,.2f}",
+                            "Upside potential": "{:+.2f}%"}, na_rep="—")
+                   .set_properties(subset=["Upside potential"], **{"font-weight": "bold"}))
             ev = st.dataframe(sty, hide_index=True, width="stretch",
                               on_select="rerun", selection_mode="single-row",
                               key=f"rivals_{symbol}_{st.session_state.nonce}")
@@ -926,12 +936,13 @@ def _render_top5(ind_df, key):
     t["Rank"] = (pd.to_numeric(t.get("mcap_rank_in_peer"), errors="coerce").astype("Int64")
                  if "mcap_rank_in_peer" in t.columns else range(1, len(t) + 1))
     t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
-    show = (t[["Rank", "symbol", "company_name", "market_cap_cr", "price", "low_52w_calc",
-               "high_52w_calc", "pct_from_low", "Alert"]]
+    show = (t[["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
+               "upside_to_52wh", "pct_from_low", "market_cap_cr", "Alert"]]
             .rename(columns={"symbol": "Symbol", "company_name": "Company",
                              "market_cap_cr": "Mkt Cap (Cr)",
                              "price": "Price", "low_52w_calc": "52w low",
-                             "high_52w_calc": "52w high", "pct_from_low": "% above low"}))
+                             "high_52w_calc": "52w high", "upside_to_52wh": "Upside potential",
+                             "pct_from_low": "% above low"}))
     labels, statekey, bcfg = _int_button(key, symbols)
     colcfg = {}
     if labels is not None:
@@ -939,7 +950,9 @@ def _render_top5(ind_df, key):
         colcfg[_WL_COL] = bcfg
     sty = (show.style
            .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}", "52w low": "{:,.2f}",
-                    "52w high": "{:,.2f}", "% above low": "{:+.2f}%"}, na_rep="—")
+                    "52w high": "{:,.2f}", "Upside potential": "{:+.2f}%",
+                    "% above low": "{:+.2f}%"}, na_rep="—")
+           .set_properties(subset=["Upside potential"], **{"font-weight": "bold"})
            .map(lambda v: _NEARLOW_STYLE if v == "Near 52w low" else "", subset=["Alert"]))
     ev = st.dataframe(sty, hide_index=True, width="stretch",
                       on_select="rerun", selection_mode="single-row",
@@ -1036,9 +1049,10 @@ def page_lows():
     t["Rank"] = range(1, len(t) + 1)
     t["Status"] = "At 52w low"
     show = (t[["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
-               "pct_from_low", "market_cap_cr", "cap_tag", "sector", "Status"]]
+               "upside_to_52wh", "pct_from_low", "market_cap_cr", "cap_tag", "sector", "Status"]]
             .rename(columns={"symbol": "Symbol", "company_name": "Company", "price": "Price",
                              "low_52w_calc": "52w low", "high_52w_calc": "52w high",
+                             "upside_to_52wh": "Upside potential",
                              "pct_from_low": "% above low", "market_cap_cr": "Mkt Cap (Cr)",
                              "cap_tag": "Cap", "sector": "Sector"}))
     syms = t["symbol"].tolist()
@@ -1049,7 +1063,9 @@ def page_lows():
         colcfg[_WL_COL] = bcfg
     sty = (show.style
            .format({"Price": "{:,.2f}", "52w low": "{:,.2f}", "52w high": "{:,.2f}",
-                    "% above low": "{:+.2f}%", "Mkt Cap (Cr)": "{:,.0f}"}, na_rep="—")
+                    "Upside potential": "{:+.2f}%", "% above low": "{:+.2f}%",
+                    "Mkt Cap (Cr)": "{:,.0f}"}, na_rep="—")
+           .set_properties(subset=["Upside potential"], **{"font-weight": "bold"})
            .map(lambda v: _NEARLOW_STYLE if v == "At 52w low" else "", subset=["Status"]))
     ev = st.dataframe(sty, hide_index=True, width="stretch", height=560,
                       on_select="rerun", selection_mode="single-row",
@@ -1262,7 +1278,10 @@ def _render_watchlist_table(name, present):
     cfg = {**_COL_CFG, "Remove": st.column_config.ButtonColumn(
         "Remove", width="small", key=sk, help=f"Remove this stock from “{name}”",
         on_click=_wl_remove_click, args=(name, sk, lk))}
-    ev = st.dataframe(disp, hide_index=True, width="stretch",
+    render = disp
+    if "upside_to_52wh" in disp.columns:
+        render = disp.style.set_properties(subset=["upside_to_52wh"], **{"font-weight": "bold"})
+    ev = st.dataframe(render, hide_index=True, width="stretch",
                       height=min(520, 60 + 36 * len(syms)),
                       on_select="rerun", selection_mode="single-row",
                       column_config=cfg, key=f"wlt_{name}_{st.session_state.nonce}")

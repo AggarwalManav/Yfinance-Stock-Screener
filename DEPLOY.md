@@ -72,7 +72,7 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   open. Set both to get a band — e.g. within 2 years AND more than 1 year ago = stocks listed ~1–2
   years back (≈ a 2024–2025 cohort). Alongside it: **upside/high filters** — **Min upside to 52w high (%)**
   (keeps stocks whose 52-week high is at least that % above today's price — the room to re-test the high;
-  shown as the **"% to 52w high"** column) and a **"52w high = all-time high"** checkbox (only stocks at a
+  shown as the bold **"Upside potential"** column, beside price) and a **"52w high = all-time high"** checkbox (only stocks at a
   lifetime peak set within the last year). `listing_date` = the first day Yahoo has prices (part of the OHLCV pull,
   **not** `.info`) — exact for recent IPOs; for very old stocks it's "first date Yahoo has data",
   which can post-date the true listing. It's **sticky**: computed once per symbol and carried forward
