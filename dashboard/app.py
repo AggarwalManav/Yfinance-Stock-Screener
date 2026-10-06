@@ -559,23 +559,38 @@ def taxonomy_filter(d, key, with_cap=True):
         capopts = sorted(_apply(exclude="cap_tag")["cap_tag"].dropna().astype(str).unique())
         boxes[-1].multiselect("Cap tier", capopts, key=kcap)
 
-    # listing-age filter: keep only stocks listed within the last N months/years. Age comes from
-    # the first bar of the Yahoo OHLCV history (first_trade_date), so it's exact for recent IPOs.
-    age_days_sel = None
+    # listing-age filter: a two-sided window on how long ago a stock listed. Age comes from the
+    # first bar of the Yahoo OHLCV history (first_trade_date), so it's exact for recent IPOs.
+    #   "Listed within last N" = max age  (younger bound: age <= N)   → set 0 to leave open
+    #   "...and more than M ago" = min age (older bound: age >= M)    → set 0 to leave open
+    # Both together make a band, e.g. within 2y AND more than 1y ago = listed ~1–2 years back.
+    age_min_days = age_max_days = None
     if "listing_age_days" in d.columns:
-        a1, a2 = st.columns([1, 1])
-        age_n = a1.number_input("Listed within last", min_value=0, step=1, key=f"tax_{key}_agen_{n}",
-                                help="0 = no listing-date filter. Based on the first day Yahoo has "
-                                     "prices (= listing date for recent IPOs).")
-        age_u = a2.selectbox("unit", ["months", "years"], key=f"tax_{key}_ageu_{n}")
-        if age_n and age_n > 0:
-            age_days_sel = int(age_n) * (365 if age_u == "years" else 30)
+        a1, a2, a3, a4 = st.columns([1.1, 0.9, 1.1, 0.9])
+        max_n = a1.number_input("Listed within last", min_value=0, step=1, key=f"tax_{key}_agen_{n}",
+                                help="Younger bound. 0 = no upper limit. Based on the first day "
+                                     "Yahoo has prices (= listing date for recent IPOs).")
+        max_u = a2.selectbox("unit", ["months", "years"], key=f"tax_{key}_ageu_{n}")
+        min_n = a3.number_input("…and more than", min_value=0, step=1, key=f"tax_{key}_agmn_{n}",
+                                help="Older bound. 0 = no lower limit. Combine with the left box to "
+                                     "get a band, e.g. within 2 years AND more than 1 year ago.")
+        min_u = a4.selectbox("unit ", ["months", "years"], key=f"tax_{key}_agmu_{n}")
+        if max_n and max_n > 0:
+            age_max_days = int(max_n) * (365 if max_u == "years" else 30)
+        if min_n and min_n > 0:
+            age_min_days = int(min_n) * (365 if min_u == "years" else 30)
 
     out = _apply()
-    if age_days_sel is not None:
+    if age_max_days is not None or age_min_days is not None:
         age = pd.to_numeric(out["listing_age_days"], errors="coerce")
-        out = out[age.notna() & (age <= age_days_sel)]
-    active = any(sel.get(c) for c, _ in tiers) or bool(cap_sel) or (age_days_sel is not None)
+        keep = age.notna()
+        if age_max_days is not None:
+            keep &= age <= age_max_days
+        if age_min_days is not None:
+            keep &= age >= age_min_days
+        out = out[keep]
+    active = (any(sel.get(c) for c, _ in tiers) or bool(cap_sel)
+              or age_max_days is not None or age_min_days is not None)
     if active:
         # inferred full path(s)
         paths = (out[[c for c, _ in tiers]].astype(str).drop_duplicates()
