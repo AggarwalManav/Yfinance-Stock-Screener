@@ -1,24 +1,21 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-06T14:09:45+00:00",
-  "duration_min": 12.9,
-  "asof": "2026-10-06",
+  "generated_at_utc": "2026-10-07T06:55:58+00:00",
+  "duration_min": 14.3,
+  "asof": "2026-10-07",
   "universe": 2568,
-  "rows": 2566,
-  "history_retrieved": 2566,
-  "history_missing": 2,
-  "market_cap_present": 2566,
-  "sector_present": 2565,
-  "full_history": 2176,
+  "rows": 2568,
+  "history_retrieved": 2568,
+  "history_missing": 0,
+  "market_cap_present": 2568,
+  "sector_present": 2567,
+  "full_history": 2175,
   "cap_tiers": {
-    "small": 2316,
+    "small": 2318,
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [
-    "SHAHINVEST",
-    "SRIT"
-  ],
+  "missing_symbols": [],
   "added_type": "OHLCV",
   "universe_delta": {
     "total": 2568,
@@ -26,5 +23,5 @@
     "n_removed": 0,
     "added": []
   },
-  "summary": "Daily: OHLCV for 2566/2568 \u00b7 market cap 2566 \u00b7 sector 2565 \u00b7 full 52w-history 2176. Universe refreshed: +0 new / -0 delisted (now 2568)."
+  "summary": "Daily: OHLCV for 2568/2568 \u00b7 market cap 2568 \u00b7 sector 2567 \u00b7 full 52w-history 2175. Scraped 2 new symbol(s) for sector (2 classified). Universe refreshed: +0 new / -0 delisted (now 2568)."
 }
