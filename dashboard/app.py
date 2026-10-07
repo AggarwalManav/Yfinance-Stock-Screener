@@ -916,9 +916,9 @@ def page_screener():
                 st.caption(f"**{counts[i]:,}** passed · {prev - counts[i]:,} dropped here "
                            f"· from {prev:,} entering.")
             filtered = cat_filter_bar(sdf, key=f"screen{i}")
-            st.caption(f"🟢 **{len(filtered):,}** stocks in the universe"
-                       + (f" · filtered from {len(sdf):,}" if len(filtered) != len(sdf) else "")
-                       + ".")
+            if len(filtered) != len(sdf):          # only when a filter actually trims the set
+                st.caption(f"🟢 **{len(filtered):,}** match the current filters "
+                           f"(from {len(sdf):,}).")
             clickable_table(filtered, key=f"stage{i}", cols=stage_cols[i])
 
 
