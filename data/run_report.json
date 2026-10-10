@@ -1,26 +1,22 @@
 {
-  "mode": "daily",
-  "generated_at_utc": "2026-10-09T03:07:11+00:00",
-  "duration_min": 0.1,
-  "asof": "2026-10-08",
+  "mode": "fundamentals",
+  "generated_at_utc": "2026-10-10T09:12:52+00:00",
+  "duration_min": 30.0,
+  "asof": "2026-10-09",
   "universe": 2570,
-  "rows": 2568,
-  "history_retrieved": 2568,
-  "history_missing": 2,
-  "market_cap_present": 2568,
+  "rows": 2570,
+  "history_retrieved": 2570,
+  "history_missing": 0,
+  "market_cap_present": 2548,
   "sector_present": 2567,
-  "full_history": 2175,
+  "full_history": 2172,
   "cap_tiers": {
-    "small": 2318,
+    "small": 2320,
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [
-    "NITYAS",
-    "VNL"
-  ],
-  "added_type": "none",
-  "market_closed": true,
-  "last_session": "2026-10-08",
-  "summary": "Market closed today (Friday) \u2014 no new NSE session. Showing the last trading day (2026-10-08); snapshot unchanged."
+  "missing_symbols": [],
+  "added_type": "fundamentals",
+  "refetched": 2570,
+  "summary": "Weekly (Saturday) shares/market-cap refresh \u2014 re-pulled all 2570 symbols (market cap 2548, sector 2567)."
 }
