@@ -1,12 +1,12 @@
 {
-  "mode": "fundamentals",
-  "generated_at_utc": "2026-10-10T09:12:52+00:00",
-  "duration_min": 30.0,
+  "mode": "daily",
+  "generated_at_utc": "2026-10-10T11:57:03+00:00",
+  "duration_min": 0.1,
   "asof": "2026-10-09",
-  "universe": 2570,
+  "universe": 2579,
   "rows": 2570,
   "history_retrieved": 2570,
-  "history_missing": 0,
+  "history_missing": 9,
   "market_cap_present": 2548,
   "sector_present": 2567,
   "full_history": 2172,
@@ -15,8 +15,19 @@
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [],
-  "added_type": "fundamentals",
-  "refetched": 2570,
-  "summary": "Weekly (Saturday) shares/market-cap refresh \u2014 re-pulled all 2570 symbols (market cap 2548, sector 2567)."
+  "missing_symbols": [
+    "AGOL",
+    "BELDING",
+    "BLUECHIP",
+    "CLCIND",
+    "LASA",
+    "SELMC",
+    "SPELS",
+    "TRIVENIPT",
+    "UNIVAFOODS"
+  ],
+  "added_type": "none",
+  "market_closed": true,
+  "last_session": "2026-10-09",
+  "summary": "Market closed today (Saturday) \u2014 no new NSE session. Showing the last trading day (2026-10-09); snapshot unchanged."
 }
