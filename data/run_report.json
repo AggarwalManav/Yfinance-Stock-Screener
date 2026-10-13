@@ -1,12 +1,12 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-10T11:57:03+00:00",
-  "duration_min": 0.1,
+  "generated_at_utc": "2026-10-13T01:48:53+00:00",
+  "duration_min": 0.2,
   "asof": "2026-10-09",
-  "universe": 2579,
+  "universe": 2573,
   "rows": 2570,
   "history_retrieved": 2570,
-  "history_missing": 9,
+  "history_missing": 4,
   "market_cap_present": 2548,
   "sector_present": 2567,
   "full_history": 2172,
@@ -19,15 +19,10 @@
     "AGOL",
     "BELDING",
     "BLUECHIP",
-    "CLCIND",
-    "LASA",
-    "SELMC",
-    "SPELS",
-    "TRIVENIPT",
-    "UNIVAFOODS"
+    "TRIVENIPT"
   ],
   "added_type": "none",
   "market_closed": true,
   "last_session": "2026-10-09",
-  "summary": "Market closed today (Saturday) \u2014 no new NSE session. Showing the last trading day (2026-10-09); snapshot unchanged."
+  "summary": "Market closed today (Tuesday) \u2014 no new NSE session. Showing the last trading day (2026-10-09); snapshot unchanged."
 }
