@@ -87,6 +87,7 @@ AGASTYAEN,Commodities,Chemicals,Chemicals & Petrochemicals,Specialty Chemicals,,
 AGI,Industrials,Capital Goods,Industrial Products,Packaging,,,2026-10-03T09:46:05.057198+00:00
 AGIIL,Consumer Discretionary,Realty,Realty,"Residential, Commercial Projects",,,2026-10-03T09:46:06.145668+00:00
 AGL,Services,Services,Transport Services,Logistics Solution Provider,,,2026-10-03T09:46:07.240903+00:00
+AGOL,,,,,,,2026-10-13T08:01:41.938446+00:00
 AGRITECH,Fast Moving Consumer Goods,Fast Moving Consumer Goods,Agricultural Food & other Products,Other Agricultural Products,,,2026-10-03T09:46:08.321561+00:00
 AGROPHOS,Commodities,Chemicals,Fertilizers & Agrochemicals,Fertilizers,,,2026-10-03T09:46:09.408804+00:00
 AHCL,Healthcare,Healthcare,Pharmaceuticals & Biotechnology,Pharmaceuticals,,,2026-10-03T09:46:10.489890+00:00
@@ -322,6 +323,7 @@ BECTORFOOD,Fast Moving Consumer Goods,Fast Moving Consumer Goods,Food Products,P
 BEDMUTHA,Industrials,Capital Goods,Industrial Products,Iron & Steel Products,,,2026-10-03T09:50:40.824783+00:00
 BEEKAY,Industrials,Capital Goods,Industrial Products,Iron & Steel Products,783.0,18337237.0,2026-10-05T19:17:22.676518+00:00
 BEL,Industrials,Capital Goods,Aerospace & Defense,Aerospace & Defense,,,2026-10-03T09:50:42.994476+00:00
+BELDING,,,,,,,2026-10-13T08:01:43.197155+00:00
 BELLACASA,Consumer Discretionary,Textiles,Textiles & Apparels,Garments & Apparels,,,2026-10-03T09:50:44.080122+00:00
 BELRISE,Consumer Discretionary,Automobile and Auto Components,Auto Components,Auto Components & Equipments,,,2026-10-03T09:50:45.168372+00:00
 BEML,Industrials,Capital Goods,"Agricultural, Commercial & Construction Vehicles",Construction Vehicles,,,2026-10-03T09:50:46.255474+00:00
@@ -1580,6 +1582,7 @@ NITCO,Consumer Discretionary,Consumer Durables,Consumer Durables,Ceramics,,,2026
 NITINSPIN,Consumer Discretionary,Textiles,Textiles & Apparels,Other Textile Products,,,2026-10-03T10:16:25.902333+00:00
 NITIRAJ,Consumer Discretionary,Consumer Durables,Consumer Durables,Consumer Electronics,,,2026-10-03T10:16:26.984169+00:00
 NITTAGELA,Commodities,Chemicals,Chemicals & Petrochemicals,Specialty Chemicals,,,2026-10-03T10:16:28.076868+00:00
+NITYAS,Consumer Discretionary,Consumer Durables,Consumer Durables,"Gems, Jewellery And Watches",455.0,57594937,2026-10-13T08:01:44.470215+00:00
 NIVABUPA,Financial Services,Financial Services,Insurance,General Insurance,,,2026-10-03T10:16:29.156728+00:00
 NKIND,Fast Moving Consumer Goods,Fast Moving Consumer Goods,Agricultural Food & other Products,Edible Oil,,,2026-10-03T10:16:30.242385+00:00
 NLCINDIA,Utilities,Power,Power,Power Generation,,,2026-10-03T10:16:31.342479+00:00
@@ -2493,6 +2496,7 @@ VLSFINANCE,Financial Services,Financial Services,Finance,Investment Company,,,20
 VMART,Consumer Discretionary,Consumer Services,Retailing,Diversified Retail,,,2026-10-03T10:34:36.974767+00:00
 VMM,Consumer Discretionary,Consumer Services,Retailing,Diversified Retail,,,2026-10-03T10:34:38.064052+00:00
 VMSTMT,Industrials,Capital Goods,Industrial Products,Iron & Steel Products,,,2026-10-03T10:34:39.150923+00:00
+VNL,Industrials,Construction,Construction,Civil Construction,462.0,26400000,2026-10-13T08:01:45.742434+00:00
 VOEPL,Consumer Discretionary,Consumer Durables,Consumer Durables,Diversified consumer products,,,2026-10-03T10:34:40.229666+00:00
 VOGL,Energy,"Oil, Gas & Consumable Fuels",Oil,Oil Exploration & Production,,,2026-10-03T10:34:41.373873+00:00
 VOITHPAPR,Consumer Discretionary,Textiles,Textiles & Apparels,Other Textile Products,627.0,4363257.0,2026-10-05T19:19:13.077613+00:00
