@@ -1,25 +1,27 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-14T03:08:45+00:00",
-  "duration_min": 0.1,
-  "asof": "2026-10-13",
+  "generated_at_utc": "2026-10-14T17:26:39+00:00",
+  "duration_min": 15.0,
+  "asof": "2026-10-14",
   "universe": 2573,
-  "rows": 2572,
-  "history_retrieved": 2572,
-  "history_missing": 1,
-  "market_cap_present": 2548,
+  "rows": 2573,
+  "history_retrieved": 2573,
+  "history_missing": 0,
+  "market_cap_present": 2549,
   "sector_present": 2569,
-  "full_history": 2171,
+  "full_history": 2172,
   "cap_tiers": {
-    "small": 2322,
+    "small": 2323,
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [
-    "TRIVENIPT"
-  ],
-  "added_type": "none",
-  "market_closed": true,
-  "last_session": "2026-10-13",
-  "summary": "Market closed today (Wednesday) \u2014 no new NSE session. Showing the last trading day (2026-10-13); snapshot unchanged."
+  "missing_symbols": [],
+  "added_type": "OHLCV",
+  "universe_delta": {
+    "total": 2573,
+    "n_added": 0,
+    "n_removed": 0,
+    "added": []
+  },
+  "summary": "Daily: OHLCV for 2573/2573 \u00b7 market cap 2549 \u00b7 sector 2569 \u00b7 full 52w-history 2172. Scraped 1 new symbol(s) for sector (0 classified). Universe refreshed: +0 new / -0 delisted (now 2573)."
 }
