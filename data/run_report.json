@@ -1,7 +1,7 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-13T12:13:04+00:00",
-  "duration_min": 13.4,
+  "generated_at_utc": "2026-10-14T03:08:45+00:00",
+  "duration_min": 0.1,
   "asof": "2026-10-13",
   "universe": 2573,
   "rows": 2572,
@@ -18,12 +18,8 @@
   "missing_symbols": [
     "TRIVENIPT"
   ],
-  "added_type": "OHLCV",
-  "universe_delta": {
-    "total": 2573,
-    "n_added": 0,
-    "n_removed": 0,
-    "added": []
-  },
-  "summary": "Daily: OHLCV for 2572/2573 \u00b7 market cap 2548 \u00b7 sector 2569 \u00b7 full 52w-history 2171. Universe refreshed: +0 new / -0 delisted (now 2573)."
+  "added_type": "none",
+  "market_closed": true,
+  "last_session": "2026-10-13",
+  "summary": "Market closed today (Wednesday) \u2014 no new NSE session. Showing the last trading day (2026-10-13); snapshot unchanged."
 }
