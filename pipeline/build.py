@@ -202,10 +202,27 @@ def _fill_screener_mcap(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _fill_screener_pe(df: pd.DataFrame) -> pd.DataFrame:
+    """P/E for every stock, from screener.in. We stored an implied EPS (scrape price / scrape P/E)
+    in the committed map, so here we recompute a DAILY-FRESH P/E = today's price / EPS — same
+    freshness trick as the market-cap fallback. NaN where EPS is missing (loss-makers screener
+    shows no P/E for, or symbols not yet scraped). Idempotent, so safe inside _cross_section."""
+    df = df.copy()
+    scr = _screener_classification()
+    if scr is None or "scr_eps" not in scr.columns:
+        df["pe_ratio"] = np.nan
+        return df
+    eps = pd.to_numeric(df["symbol"].map(scr["scr_eps"]), errors="coerce")
+    price = pd.to_numeric(df["price"], errors="coerce")
+    df["pe_ratio"] = (price / eps).where(eps.notna() & (eps > 0)).round(2)
+    return df
+
+
 def _cross_section(df: pd.DataFrame) -> pd.DataFrame:
     """Compute the cross-sectional fields (ranks, cap tier, sector leader/peers, alerts)
     over the WHOLE frame. Idempotent — safe to recompute after rows are added/replaced."""
     df = _fill_screener_mcap(df)
+    df = _fill_screener_pe(df)
     # --- overall market-cap rank + SEBI-style cap tier ---
     df = df.sort_values("market_cap_cr", ascending=False, na_position="last").reset_index(drop=True)
     df["mcap_rank_overall"] = df["market_cap_cr"].rank(ascending=False, method="first").astype("Int64")

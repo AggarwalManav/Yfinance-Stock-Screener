@@ -500,14 +500,17 @@ def close_detail():
 # upside, all together up front; metrics/volume/mcap in the middle; sector LAST.
 _MOMENTUM_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "high_52w_calc",
                   "upside_to_52wh", "up_days_5", "daily_ret_5", "daily_volume", "weekly_avg_volume",
-                  "market_cap_cr", "cap_tag", "mcap_rank_overall", "sector"]
+                  "market_cap_cr", "pe_ratio", "cap_tag", "mcap_rank_overall", "sector"]
 _UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "high_52w_calc",
                   "upside_to_52wh", "pct_from_low_52w", "high_all_calc", "low_all_calc",
                   "pct_from_low_all", "up_days_5", "daily_volume", "weekly_avg_volume",
-                  "market_cap_cr", "cap_tag", "mcap_rank_overall", "industry", "sector"]
+                  "market_cap_cr", "pe_ratio", "cap_tag", "mcap_rank_overall", "industry", "sector"]
 _COL_CFG = {
     "company_name": st.column_config.TextColumn("Company"),
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
+    "pe_ratio": st.column_config.NumberColumn("P/E", format="%.1f", help="Price / earnings "
+                                              "(screener.in, recomputed on today's price; blank "
+                                              "for loss-makers)."),
     "total_mcap_cr": st.column_config.NumberColumn("Sector Mkt Cap (Cr)", format="%.0f"),
     "daily_volume": st.column_config.NumberColumn("Vol (today)", format="%d"),
     "weekly_avg_volume": st.column_config.NumberColumn("Vol (wk avg)", format="%d"),
@@ -766,6 +769,10 @@ def render_detail(symbol):
         st.write(f"Shares outstanding: **{row.get('shares_used'):,.0f}**"
                  + (f"  (source: {src})" if src else "")
                  if pd.notna(row.get("shares_used")) else "Shares: —")
+        pe = row.get("pe_ratio")
+        st.write(f"P/E ratio: **{pe:.1f}**  _(today's price ÷ screener EPS; EPS refreshes each "
+                 "earnings season on re-scrape)_"
+                 if pd.notna(pe) else "P/E ratio: —  _(loss-making or not on screener)_")
         ld, age = row.get("listing_date"), row.get("listing_age_days")
         if pd.notna(ld):
             ago = (f"~{age / 365:.1f} yr ago" if pd.notna(age) and age >= 365

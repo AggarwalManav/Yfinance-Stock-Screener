@@ -30,8 +30,11 @@ _TIERS = ("Broad Sector", "Sector", "Broad Industry", "Industry")
 # microcaps Yahoo .info has no shares/marketCap for (a large chunk of the universe). We store an
 # IMPLIED share count (market cap / price at scrape time) rather than the cap itself, so the daily
 # snapshot recomputes a fresh cap = daily price × shares — same path as the Yahoo-shares case.
+# scr_pe = screener's "Stock P/E" at scrape time; scr_eps = implied earnings-per-share
+# (scrape price / P/E) so build.py can recompute a DAILY-FRESH P/E = today's price / EPS —
+# same freshness trick as scr_shares for market cap. Empty for loss-makers (no P/E shown).
 _COLS = ["symbol", "broad_sector", "sector", "broad_industry", "industry",
-         "scr_market_cap_cr", "scr_shares", "fetched_at"]
+         "scr_market_cap_cr", "scr_shares", "scr_pe", "scr_eps", "fetched_at"]
 # the classification breadcrumb: <a href="/market/IN.../" ... title="Sector">Financial Services</a>
 _LINK_RE = re.compile(
     r'<a href="/market/IN[^"]+"[^>]*title="(Broad Sector|Sector|Broad Industry|Industry)"[^>]*>'
@@ -62,12 +65,16 @@ def fetch_one(session, symbol):
     found = {html.unescape(t): html.unescape(v.strip()) for t, v in _LINK_RE.findall(r.text)}
     mc = _num_after("Market Cap", r.text)          # ₹ Cr
     price = _num_after("Current Price", r.text)
+    pe = _num_after("Stock P/E", r.text)           # absent for loss-making companies
     shares = round(mc * 1e7 / price) if (mc and price) else None
+    eps = round(price / pe, 4) if (pe and price and pe > 0) else None   # implied EPS for freshness
     if not found and mc is None:
         return {}
     out = {_slugcol(t): found.get(t, "") for t in _TIERS}
     out["scr_market_cap_cr"] = mc if mc is not None else ""
     out["scr_shares"] = shares if shares is not None else ""
+    out["scr_pe"] = pe if pe is not None else ""
+    out["scr_eps"] = eps if eps is not None else ""
     return out
 
 
@@ -88,10 +95,14 @@ def refresh(symbols, pace=1.0, force=False, save_every=25, max_backoff=5):
     `force`. Saves incrementally every `save_every` fetches so a long run is crash-safe.
     Returns a summary dict."""
     rows = {} if force else _load_existing()
-    # re-fetch a symbol if it's unseen OR we don't yet have its market cap (the mcap columns were
-    # added after the first scrape, so classified-but-capless symbols still need a visit).
+    # re-fetch a symbol if it's unseen, OR we don't yet have its market cap, OR it predates the
+    # P/E columns. The P/E check keys on the COLUMN being ABSENT (`"scr_pe" not in row`), not on an
+    # empty value — so this migration visits each old row exactly once, and loss-makers (legitimately
+    # blank P/E, but with the key present after that visit) are never re-fetched on later runs.
     todo = [s for s in symbols
-            if s not in rows or not str(rows[s].get("scr_market_cap_cr", "")).strip()]
+            if s not in rows
+            or not str(rows[s].get("scr_market_cap_cr", "")).strip()
+            or "scr_pe" not in rows[s]]
     print(f"[screener] {len(rows)} already classified · {len(todo)} to fetch", flush=True)
     session = requests.Session()
     session.headers.update({"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"})

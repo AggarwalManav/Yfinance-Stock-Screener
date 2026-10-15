@@ -98,6 +98,13 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   (`recover-fund`) still re-pulls Yahoo `.info` for the missing symbols (forcing past the 7-day cache);
   the screener fallback then fills whatever Yahoo still can't. To refresh the screener caps/shares,
   re-run `python -m pipeline.screener_sectors` (it re-fetches any symbol lacking a cap).
+- **P/E ratio — screener.in, daily-fresh on price.** The sector scrape also captures each company's
+  **Stock P/E** and stores an *implied EPS* (scrape price ÷ P/E) in `data/screener_sectors.csv`;
+  `build._fill_screener_pe()` recomputes **P/E = today's price ÷ EPS** so it tracks price moves every
+  pull (shown as the **"P/E"** column + on the detail page). Caveat: unlike shares (near-static), **EPS
+  refreshes each quarter** when results drop — the stored EPS is frozen at scrape time, so re-run
+  `python -m pipeline.screener_sectors` after an earnings season to refresh it. Blank for loss-makers
+  (screener shows no P/E) and symbols not yet scraped.
 - **Sector/industry — automatic.** The daily price pull scrapes screener.in for any brand-new
   listing; existing classifications are reused from the committed map.
 - **Coverage counts** (OHLCV X/2564, market cap, sector, full-history, missing list) come from
