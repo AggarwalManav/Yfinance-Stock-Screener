@@ -500,11 +500,11 @@ def close_detail():
 # upside, all together up front; metrics/volume/mcap in the middle; sector LAST.
 _MOMENTUM_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "high_52w_calc",
                   "upside_to_52wh", "up_days_5", "daily_ret_5", "daily_volume", "weekly_avg_volume",
-                  "market_cap_cr", "pe_ratio", "cap_tag", "mcap_rank_overall", "sector"]
+                  "pe_ratio", "market_cap_cr", "cap_tag", "mcap_rank_overall", "sector"]
 _UNIVERSE_COLS = ["symbol", "company_name", "alerts", "price", "low_52w_calc", "high_52w_calc",
                   "upside_to_52wh", "pct_from_low_52w", "high_all_calc", "low_all_calc",
                   "pct_from_low_all", "up_days_5", "daily_volume", "weekly_avg_volume",
-                  "market_cap_cr", "pe_ratio", "cap_tag", "mcap_rank_overall", "industry", "sector"]
+                  "pe_ratio", "market_cap_cr", "cap_tag", "mcap_rank_overall", "industry", "sector"]
 _COL_CFG = {
     "company_name": st.column_config.TextColumn("Company"),
     "market_cap_cr": st.column_config.NumberColumn("Mkt Cap (Cr)", format="%.0f"),
@@ -622,6 +622,20 @@ def taxonomy_filter(d, key, with_cap=True):
         if up_n and up_n > 0:
             up_sel = float(up_n)
 
+    # P/E band — keep stocks whose P/E is above `pe_min` and/or below `pe_max` (0 = that side off).
+    # Stocks with no P/E (loss-makers / unscraped) are dropped once either bound is set.
+    pe_min = pe_max = None
+    if "pe_ratio" in d.columns:
+        p1, _pg, p2 = st.columns([1, 0.25, 1], vertical_alignment="bottom")
+        pe_lo = p1.number_input("P/E above", min_value=0.0, step=1.0, key=f"tax_{key}_pemin_{n}",
+                                help="Keep stocks whose P/E is at least this. 0 = off.")
+        pe_hi = p2.number_input("P/E below", min_value=0.0, step=1.0, key=f"tax_{key}_pemax_{n}",
+                                help="Keep stocks whose P/E is at most this. 0 = off.")
+        if pe_lo and pe_lo > 0:
+            pe_min = float(pe_lo)
+        if pe_hi and pe_hi > 0:
+            pe_max = float(pe_hi)
+
     out = _apply()
     keep = pd.Series(True, index=out.index)
     if age_max_days is not None or age_min_days is not None:
@@ -635,10 +649,18 @@ def taxonomy_filter(d, key, with_cap=True):
         keep &= pd.to_numeric(out["upside_to_52wh"], errors="coerce") >= up_sel
     if ath_only and "is_52wh_ath" in out.columns:
         keep &= out["is_52wh_ath"].fillna(False).astype(bool)
+    if (pe_min is not None or pe_max is not None) and "pe_ratio" in out.columns:
+        pe = pd.to_numeric(out["pe_ratio"], errors="coerce")
+        keep &= pe.notna()
+        if pe_min is not None:
+            keep &= pe >= pe_min
+        if pe_max is not None:
+            keep &= pe <= pe_max
     out = out[keep]
     active = (any(sel.get(c) for c, _ in tiers) or bool(cap_sel)
               or age_max_days is not None or age_min_days is not None
-              or up_sel is not None or bool(ath_only))
+              or up_sel is not None or bool(ath_only)
+              or pe_min is not None or pe_max is not None)
     if active:
         # inferred full path(s)
         paths = (out[[c for c, _ in tiers]].astype(str).drop_duplicates()
@@ -831,15 +853,16 @@ def render_detail(symbol):
         peer_df = peer_df.sort_values("market_cap_cr", ascending=False).head(15).reset_index(drop=True)
         if not peer_df.empty:
             rivals = (peer_df[["mcap_rank_in_peer", "symbol", "company_name", "price",
-                               "low_52w_calc", "high_52w_calc", "upside_to_52wh", "market_cap_cr"]]
+                               "low_52w_calc", "high_52w_calc", "upside_to_52wh", "pe_ratio",
+                               "market_cap_cr"]]
                       .rename(columns={"mcap_rank_in_peer": "Rank", "symbol": "Symbol",
                                        "company_name": "Company", "price": "Price",
                                        "low_52w_calc": "52w low", "high_52w_calc": "52w high",
-                                       "upside_to_52wh": "Upside potential",
+                                       "upside_to_52wh": "Upside potential", "pe_ratio": "P/E",
                                        "market_cap_cr": "Mkt Cap (Cr)"}))
             sty = (rivals.style
                    .format({"Price": "₹{:,.2f}", "Mkt Cap (Cr)": "{:,.0f}",
-                            "52w low": "₹{:,.2f}", "52w high": "₹{:,.2f}",
+                            "52w low": "₹{:,.2f}", "52w high": "₹{:,.2f}", "P/E": "{:,.1f}",
                             "Upside potential": "{:+.2f}%"}, na_rep="—")
                    .set_properties(subset=["Upside potential"], **{"font-weight": "bold"}))
             ev = st.dataframe(sty, hide_index=True, width="stretch",
@@ -947,9 +970,9 @@ def _render_top5(ind_df, key):
                  if "mcap_rank_in_peer" in t.columns else range(1, len(t) + 1))
     t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
     show = (t[["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
-               "upside_to_52wh", "pct_from_low", "market_cap_cr", "Alert"]]
+               "upside_to_52wh", "pct_from_low", "pe_ratio", "market_cap_cr", "Alert"]]
             .rename(columns={"symbol": "Symbol", "company_name": "Company",
-                             "market_cap_cr": "Mkt Cap (Cr)",
+                             "pe_ratio": "P/E", "market_cap_cr": "Mkt Cap (Cr)",
                              "price": "Price", "low_52w_calc": "52w low",
                              "high_52w_calc": "52w high", "upside_to_52wh": "Upside potential",
                              "pct_from_low": "% above low"}))
@@ -960,7 +983,7 @@ def _render_top5(ind_df, key):
         colcfg[_WL_COL] = bcfg
     sty = (show.style
            .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}", "52w low": "{:,.2f}",
-                    "52w high": "{:,.2f}", "Upside potential": "{:+.2f}%",
+                    "52w high": "{:,.2f}", "Upside potential": "{:+.2f}%", "P/E": "{:,.1f}",
                     "% above low": "{:+.2f}%"}, na_rep="—")
            .set_properties(subset=["Upside potential"], **{"font-weight": "bold"})
            .map(lambda v: _NEARLOW_STYLE if v == "Near 52w low" else "", subset=["Alert"]))
@@ -1059,10 +1082,11 @@ def page_lows():
     t["Rank"] = range(1, len(t) + 1)
     t["Status"] = "At 52w low"
     show = (t[["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
-               "upside_to_52wh", "pct_from_low", "market_cap_cr", "cap_tag", "sector", "Status"]]
+               "upside_to_52wh", "pct_from_low", "pe_ratio", "market_cap_cr", "cap_tag",
+               "sector", "Status"]]
             .rename(columns={"symbol": "Symbol", "company_name": "Company", "price": "Price",
                              "low_52w_calc": "52w low", "high_52w_calc": "52w high",
-                             "upside_to_52wh": "Upside potential",
+                             "upside_to_52wh": "Upside potential", "pe_ratio": "P/E",
                              "pct_from_low": "% above low", "market_cap_cr": "Mkt Cap (Cr)",
                              "cap_tag": "Cap", "sector": "Sector"}))
     syms = t["symbol"].tolist()
@@ -1073,7 +1097,7 @@ def page_lows():
         colcfg[_WL_COL] = bcfg
     sty = (show.style
            .format({"Price": "{:,.2f}", "52w low": "{:,.2f}", "52w high": "{:,.2f}",
-                    "Upside potential": "{:+.2f}%", "% above low": "{:+.2f}%",
+                    "Upside potential": "{:+.2f}%", "% above low": "{:+.2f}%", "P/E": "{:,.1f}",
                     "Mkt Cap (Cr)": "{:,.0f}"}, na_rep="—")
            .set_properties(subset=["Upside potential"], **{"font-weight": "bold"})
            .map(lambda v: _NEARLOW_STYLE if v == "At 52w low" else "", subset=["Status"]))

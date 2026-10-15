@@ -103,8 +103,11 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   `build._fill_screener_pe()` recomputes **P/E = today's price ÷ EPS** so it tracks price moves every
   pull (shown as the **"P/E"** column + on the detail page). Caveat: unlike shares (near-static), **EPS
   refreshes each quarter** when results drop — the stored EPS is frozen at scrape time, so re-run
-  `python -m pipeline.screener_sectors` after an earnings season to refresh it. Blank for loss-makers
-  (screener shows no P/E) and symbols not yet scraped.
+  `python -m pipeline.screener_sectors` after an earnings season to refresh it. Blank (shown as `—`,
+  present in every table + the detail page) for stocks screener reports **P/E = 0.00** for (loss-makers /
+  no meaningful earnings) and the few not yet scraped — not a value we withhold. Each view also has a
+  **P/E band filter** (**P/E above** / **P/E below**, 0 = that side off); setting either bound drops the
+  blank-P/E stocks.
 - **Sector/industry — automatic.** The daily price pull scrapes screener.in for any brand-new
   listing; existing classifications are reused from the committed map.
 - **Coverage counts** (OHLCV X/2564, market cap, sector, full-history, missing list) come from
