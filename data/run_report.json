@@ -1,14 +1,14 @@
 {
-  "mode": "daily",
-  "generated_at_utc": "2026-10-14T17:26:39+00:00",
-  "duration_min": 15.0,
+  "mode": "recover-fund",
+  "generated_at_utc": "2026-10-15T18:24:51+00:00",
+  "duration_min": 0.0,
   "asof": "2026-10-14",
   "universe": 2573,
   "rows": 2573,
   "history_retrieved": 2573,
   "history_missing": 0,
-  "market_cap_present": 2549,
-  "sector_present": 2569,
+  "market_cap_present": 2573,
+  "sector_present": 2567,
   "full_history": 2172,
   "cap_tiers": {
     "small": 2323,
@@ -16,12 +16,8 @@
     "large": 100
   },
   "missing_symbols": [],
-  "added_type": "OHLCV",
-  "universe_delta": {
-    "total": 2573,
-    "n_added": 0,
-    "n_removed": 0,
-    "added": []
-  },
-  "summary": "Daily: OHLCV for 2573/2573 \u00b7 market cap 2549 \u00b7 sector 2569 \u00b7 full 52w-history 2172. Scraped 1 new symbol(s) for sector (0 classified). Universe refreshed: +0 new / -0 delisted (now 2573)."
+  "added_type": "fundamentals",
+  "recovered": 2,
+  "missing_before": 2,
+  "summary": "Retry-missing fundamentals: re-pulled 2 symbols from Yahoo, recovered shares/market cap for 2; market cap now 2573/2573."
 }
