@@ -1,7 +1,7 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-16T06:26:33+00:00",
-  "duration_min": 11.5,
+  "generated_at_utc": "2026-10-16T08:03:51+00:00",
+  "duration_min": 13.2,
   "asof": "2026-10-16",
   "universe": 2573,
   "rows": 2573,
@@ -19,11 +19,9 @@
   "added_type": "OHLCV",
   "universe_delta": {
     "total": 2573,
-    "n_added": 1,
-    "n_removed": 1,
-    "added": [
-      "TIKONA"
-    ]
+    "n_added": 0,
+    "n_removed": 0,
+    "added": []
   },
-  "summary": "Daily: OHLCV for 2573/2573 \u00b7 market cap 2573 \u00b7 sector 2573 \u00b7 full 52w-history 2173. Scraped 6 new symbol(s) for sector (6 classified). Universe refreshed: +1 new / -1 delisted (now 2573)."
+  "summary": "Daily: OHLCV for 2573/2573 \u00b7 market cap 2573 \u00b7 sector 2573 \u00b7 full 52w-history 2173. Universe refreshed: +0 new / -0 delisted (now 2573)."
 }
