@@ -1,8 +1,8 @@
 {
-  "mode": "daily",
-  "generated_at_utc": "2026-10-16T08:03:51+00:00",
-  "duration_min": 13.2,
-  "asof": "2026-10-16",
+  "mode": "fundamentals",
+  "generated_at_utc": "2026-10-17T07:34:08+00:00",
+  "duration_min": 29.6,
+  "asof": "2026-10-15",
   "universe": 2573,
   "rows": 2573,
   "history_retrieved": 2573,
@@ -16,12 +16,7 @@
     "large": 100
   },
   "missing_symbols": [],
-  "added_type": "OHLCV",
-  "universe_delta": {
-    "total": 2573,
-    "n_added": 0,
-    "n_removed": 0,
-    "added": []
-  },
-  "summary": "Daily: OHLCV for 2573/2573 \u00b7 market cap 2573 \u00b7 sector 2573 \u00b7 full 52w-history 2173. Universe refreshed: +0 new / -0 delisted (now 2573)."
+  "added_type": "fundamentals",
+  "refetched": 2573,
+  "summary": "Weekly (Saturday) shares/market-cap refresh \u2014 re-pulled all 2573 symbols (market cap 2573, sector 2573)."
 }
