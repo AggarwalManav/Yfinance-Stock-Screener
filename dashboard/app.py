@@ -1167,8 +1167,17 @@ def _log_completed_run(rep):
     if st.session_state.get("last_report_ts") == ts:
         return
     st.session_state["last_report_ts"] = ts
-    target = "log_fund" if rep.get("mode") in ("fundamentals", "recover-fund") else "log_price"
+    target = _log_target(rep.get("mode"))
     _push_log(target, "✅ Result — " + rep["summary"])
+
+
+def _log_target(mode):
+    """Which Data-refresh message box a run's result belongs in, by mode."""
+    if mode in ("scrape", "recover-sector"):
+        return "log_sector"
+    if mode in ("fundamentals", "recover-fund"):
+        return "log_fund"
+    return "log_price"
 
 
 def page_refresh():
@@ -1190,7 +1199,12 @@ def page_refresh():
             "- **Shares / market cap** → refreshed for the *whole* universe **automatically every "
             "Saturday** (a slow ~15–20 min Yahoo `.info` pull, kept off the daily path) — **from "
             "Yahoo, not screener.in**. Shares change only on corp actions, so weekly is plenty.\n"
-            "- **Sector / industry** comes entirely from screener.in now (no Yahoo, no toggle).")
+            "- **Sector / industry · P/E** → from screener.in, re-scraped for the *whole* universe "
+            "**automatically on the 1st of each month**. P/E stays price-fresh daily (price ÷ stored "
+            "EPS); the monthly scrape refreshes the EPS itself (it only moves at earnings), plus "
+            "shares and reclassifications.\n"
+            "- **Retry missing screener records** → re-scrapes only the symbols with no sector / "
+            "market cap / P/E yet (don't wait for the monthly run).")
 
     if not token:
         st.info("🔄 **Price data** refreshes manually here (needs a GitHub token in Streamlit "
@@ -1238,7 +1252,7 @@ def page_refresh():
 
     def _fire(mode, label):
         ok, m = _trigger_github_refresh(repo, token, mode)
-        tgt = "log_fund" if mode in ("fundamentals", "recover-fund") else "log_price"
+        tgt = _log_target(mode)
         _push_log(tgt, (f"▶️ Triggered {label}. " + m + " Results appear here when the run "
                         "finishes (~a few min).") if ok else f"❌ {label} failed. {m}")
         st.rerun()
@@ -1292,6 +1306,27 @@ def page_refresh():
                       "them). Runs on GitHub Actions; the dashboard auto-updates in ~a few min."):
         _fire("recover-fund", "Retry missing market caps")
     _notif_box("log_fund", "Fundamentals messages (auto Saturday · manual retry)")
+
+    st.divider()
+    # ── Sector / P/E (screener.in: auto monthly full re-scrape + manual retry-missing) ──────
+    st.subheader("Sector · P/E (screener.in)")
+    sec_missing = max(0, u_f - rep.get("sector_present", 0)) if rep else 0
+    st.caption("🗓️ The sector/industry map, the microcap market-cap fallback **and P/E** all come "
+               "from screener.in. **P/E = today's price ÷ stored EPS**, so the price half is fresh on "
+               "every daily pull — but EPS only moves at earnings (≈quarterly), so the whole map is "
+               "**re-scraped automatically on the 1st of each month** (a ~45–50 min full pull; catches "
+               "every results season and refreshes shares + reclassifications too). The button below "
+               "re-scrapes ONLY the symbols screener is missing or hasn't given a P/E yet.")
+    if sec_missing:
+        st.warning(f"⚠️ {sec_missing} symbol(s) have no screener classification yet — retry below.")
+    if st.button(f"♻️ Retry missing screener records{f' ({sec_missing})' if sec_missing else ''}",
+                 width="stretch",
+                 disabled=(not unlocked) or in_progress or cooling,
+                 help="Re-scrape screener.in for ONLY the symbols it's missing/incomplete for "
+                      "(no sector, no market cap, or no P/E yet) and retag the snapshot. Runs on "
+                      "GitHub Actions; the dashboard auto-updates in ~a few min."):
+        _fire("recover-sector", "Retry missing screener records")
+    _notif_box("log_sector", "Sector / P/E messages (auto monthly · manual retry)")
 
     st.divider()
     st.subheader("Last run — coverage")

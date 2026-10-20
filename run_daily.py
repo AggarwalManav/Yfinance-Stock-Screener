@@ -6,6 +6,10 @@ Modes (matches the dashboard's Data-refresh tab):
   python run_daily.py --mode recover       # re-pull ONLY the symbols missing from the last
                                            #   snapshot, splice them in, recompute ranks
   python run_daily.py --mode fundamentals  # force a full fundamentals re-pull (ignore TTL)
+  python run_daily.py --mode scrape        # FULL screener.in re-scrape (sector + implied EPS/
+                                           #   shares) -> retag snapshot; the monthly EPS refresh
+  python run_daily.py --mode recover-sector # re-scrape ONLY symbols screener is missing/incomplete
+                                           #   for -> retag (the dashboard's retry-missing button)
 
   python run_daily.py --limit 200          # first N symbols (dev / smoke test), any mode
 
@@ -117,6 +121,36 @@ def main(mode="daily", limit=None, force=False):
                              f"symbols now carry a screener classification.")}
         print(f"[retag] {extra['summary']}", flush=True)
         _write_report(df, df["symbol"].tolist(), mode, time.time() - t0, extra)
+        print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
+        return
+
+    if mode in ("scrape", "recover-sector"):
+        # Screener.in re-scrape — the source of the sector/industry map, the implied share count
+        # (market-cap fallback) AND the implied EPS (P/E). Price-independent, so it just rewrites
+        # screener_sectors.csv then RETAGS the existing snapshot in place (no Yahoo pull) so P/E +
+        # screener market cap pick up the fresh numbers.
+        #   scrape          = FULL --force re-fetch of every symbol (the monthly EPS/shares refresh;
+        #                     EPS moves each earnings season, so the stored value must be re-pulled).
+        #   recover-sector  = retry-missing — re-fetch only symbols screener is missing/incomplete
+        #                     for (refresh()'s own todo logic: unseen OR no market cap OR no P/E col).
+        if not config.SNAPSHOT.exists():
+            print(f"[{mode}] no snapshot to retag — run a daily first", flush=True)
+            return
+        syms = _universe(limit)
+        full = (mode == "scrape")
+        summary = screener_sectors.refresh(syms, force=full)
+        df = build.retag(pd.read_parquet(config.SNAPSHOT))
+        df.to_parquet(config.SNAPSHOT, index=False)
+        pe_n = int(pd.to_numeric(df.get("pe_ratio"), errors="coerce").notna().sum())
+        mc_n = int(pd.to_numeric(df.get("market_cap_cr"), errors="coerce").notna().sum())
+        sec_n = int((df["sector"] != "Unknown").sum()) if "sector" in df.columns else 0
+        kind = "Full monthly" if full else "Retry-missing"
+        extra = {"added_type": "sector", "refetched": summary.get("fetched", 0),
+                 "summary": (f"{kind} screener re-scrape — re-fetched {summary.get('fetched', 0)} "
+                             f"symbol(s) ({summary.get('err', 0)} err). Now: sector {sec_n}/{len(df)}, "
+                             f"P/E {pe_n}/{len(df)}, market cap {mc_n}/{len(df)}.")}
+        print(f"[{mode}] {extra['summary']}", flush=True)
+        _write_report(df, syms, mode, time.time() - t0, extra)
         print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
         return
 
@@ -242,7 +276,8 @@ def main(mode="daily", limit=None, force=False):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode",
-                    choices=["daily", "recover", "recover-fund", "fundamentals", "retag"],
+                    choices=["daily", "recover", "recover-fund", "fundamentals", "retag",
+                             "scrape", "recover-sector"],
                     default="daily")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--refresh-fund", action="store_true",

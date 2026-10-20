@@ -32,6 +32,11 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
 - **`weekly-fundamentals.yml` — shares/market cap, AUTOMATIC.** Cron `30 2 * * 6` (Sat 08:00 IST)
   + manual trigger. Full ~15–20 min Yahoo `.info` re-pull for the whole universe; its result shows
   in the dashboard's Fundamentals box.
+- **`monthly-screener.yml` — sector / P/E / shares, AUTOMATIC.** Cron `0 1 1 * *` (1st of month,
+  06:30 IST) + manual trigger. Full ~45–50 min screener.in re-scrape (`run_daily.py --mode scrape`)
+  that refreshes the sector map, the microcap market-cap fallback **and the EPS behind P/E**, then
+  retags the snapshot. Monthly because EPS only moves at earnings (≈quarterly); the P/E *value*
+  stays price-fresh daily on its own. Its result shows in the dashboard's **Sector · P/E** box.
 - First run: Actions tab → **daily-producer** → **Run workflow** to populate immediately.
 
 ### 3. Deploy the dashboard (Streamlit Community Cloud)
@@ -96,18 +101,22 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   `build.py` recomputes a daily-fresh cap = today's price × those shares for any symbol Yahoo left blank
   (`shares_source="screener"`). Result: market-cap coverage is ~100%. **Retry missing market caps**
   (`recover-fund`) still re-pulls Yahoo `.info` for the missing symbols (forcing past the 7-day cache);
-  the screener fallback then fills whatever Yahoo still can't. To refresh the screener caps/shares,
-  re-run `python -m pipeline.screener_sectors` (it re-fetches any symbol lacking a cap).
+  the screener fallback then fills whatever Yahoo still can't. The screener caps/shares are refreshed
+  by the **monthly** `monthly-screener.yml` re-scrape (below); **Retry missing screener records** does
+  it on demand for the still-missing symbols.
 - **P/E ratio — screener.in, daily-fresh on price.** The sector scrape also captures each company's
   **Stock P/E** and stores an *implied EPS* (scrape price ÷ P/E) in `data/screener_sectors.csv`;
   `build._fill_screener_pe()` recomputes **P/E = today's price ÷ EPS** so it tracks price moves every
   pull (shown as the **"P/E"** column + on the detail page). Caveat: unlike shares (near-static), **EPS
   refreshes each quarter** when results drop — the stored EPS is frozen at scrape time, so re-run
-  `python -m pipeline.screener_sectors` after an earnings season to refresh it. Blank (shown as `—`,
-  present in every table + the detail page) for stocks screener reports **P/E = 0.00** for (loss-makers /
-  no meaningful earnings) and the few not yet scraped — not a value we withhold. Each view also has a
-  **P/E band filter** (**P/E above** / **P/E below**, 0 = that side off); setting either bound drops the
-  blank-P/E stocks.
+  the stored EPS is refreshed **automatically on the 1st of each month** by `monthly-screener.yml`
+  (full screener re-scrape → retag), so P/E self-heals after every earnings season with no manual step.
+  Need it sooner (e.g. right after a big result)? Hit **Dashboard → Data refresh → ♻️ Retry missing
+  screener records**, or run the full scrape manually with `python run_daily.py --mode scrape`.
+  Blank (shown as `—`, present in every table + the detail page) for stocks screener reports
+  **P/E = 0.00** for (loss-makers / no meaningful earnings) and the few not yet scraped — not a value
+  we withhold. Each view also has a **P/E band filter** (**P/E above** / **P/E below**, 0 = that side
+  off); setting either bound drops the blank-P/E stocks.
 - **Sector/industry — automatic.** The daily price pull scrapes screener.in for any brand-new
   listing; existing classifications are reused from the committed map.
 - **Coverage counts** (OHLCV X/2564, market cap, sector, full-history, missing list) come from
@@ -149,9 +158,9 @@ streamlit run dashboard/app.py       # view locally
 - **Market-cap coverage is ~100%** now that screener.in backfills the microcaps Yahoo `.info` can't
   supply (see refresh section). Residual gaps are only brand-new tickers screener hasn't indexed yet or
   genuine renames/demergers (ZOMATO→ETERNAL) — those still get price/momentum from history and self-heal
-  once the ticker resolves + the next screener scrape runs. Screener caps are refreshed by re-running
-  `python -m pipeline.screener_sectors`; they're point-in-time shares, so the daily cap stays fresh
-  (price × shares) but a corporate action (split/bonus) needs a re-scrape to correct the share count.
+  once the ticker resolves + the next screener scrape runs. Screener caps are refreshed by the monthly
+  `monthly-screener.yml` scrape; they're point-in-time shares, so the daily cap stays fresh
+  (price × shares) but a corporate action (split/bonus) is corrected at the next monthly re-scrape.
 - Corporate-actions ledger (`corp_actions.parquet`) + events report are **not produced yet** —
   the dashboard's Events tab degrades cleanly (shows "none recorded"). Splits/bonuses are
   silently price-adjusted (`auto_adjust=True`) but not surfaced as events. Follow-up work.
