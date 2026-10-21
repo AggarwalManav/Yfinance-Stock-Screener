@@ -1,34 +1,31 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-19T06:05:26+00:00",
-  "duration_min": 10.7,
-  "asof": "2026-10-19",
-  "universe": 2579,
-  "rows": 2579,
-  "history_retrieved": 2579,
-  "history_missing": 0,
-  "market_cap_present": 2579,
-  "sector_present": 2579,
-  "full_history": 2178,
+  "generated_at_utc": "2026-10-21T17:41:15+00:00",
+  "duration_min": 10.9,
+  "asof": "2026-10-21",
+  "universe": 2575,
+  "rows": 2574,
+  "history_retrieved": 2574,
+  "history_missing": 1,
+  "market_cap_present": 2574,
+  "sector_present": 2574,
+  "full_history": 2172,
   "cap_tiers": {
-    "small": 2329,
+    "small": 2324,
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [],
+  "missing_symbols": [
+    "HDFIRE"
+  ],
   "added_type": "OHLCV",
   "universe_delta": {
-    "total": 2579,
-    "n_added": 6,
-    "n_removed": 0,
+    "total": 2575,
+    "n_added": 1,
+    "n_removed": 5,
     "added": [
-      "CCAVENUE",
-      "CLCIND",
-      "LASA",
-      "SELMC",
-      "SPELS",
-      "UNIVAFOODS"
+      "HDFIRE"
     ]
   },
-  "summary": "Daily: OHLCV for 2579/2579 \u00b7 market cap 2579 \u00b7 sector 2579 \u00b7 full 52w-history 2178. Universe refreshed: +6 new / -0 delisted (now 2579)."
+  "summary": "Daily: OHLCV for 2574/2575 \u00b7 market cap 2574 \u00b7 sector 2574 \u00b7 full 52w-history 2172. Universe refreshed: +1 new / -5 delisted (now 2575)."
 }
