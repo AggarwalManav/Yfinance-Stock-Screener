@@ -1,33 +1,40 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-22T10:59:16+00:00",
-  "duration_min": 11.6,
-  "asof": "2026-10-22",
-  "universe": 2577,
-  "rows": 2575,
-  "history_retrieved": 2575,
-  "history_missing": 2,
-  "market_cap_present": 2575,
-  "sector_present": 2575,
-  "full_history": 2174,
+  "generated_at_utc": "2026-10-23T05:10:58+00:00",
+  "duration_min": 9.1,
+  "asof": "2026-10-23",
+  "universe": 2578,
+  "rows": 2572,
+  "history_retrieved": 2572,
+  "history_missing": 6,
+  "market_cap_present": 2572,
+  "sector_present": 2572,
+  "full_history": 2171,
   "cap_tiers": {
-    "small": 2325,
+    "small": 2322,
     "mid": 150,
     "large": 100
   },
   "missing_symbols": [
-    "FUSIONCX",
-    "IIRM"
+    "BONFIG",
+    "ICICILIFE",
+    "IIRM",
+    "SMT",
+    "TONBO",
+    "ZETWERK"
   ],
   "added_type": "OHLCV",
   "universe_delta": {
-    "total": 2577,
-    "n_added": 2,
-    "n_removed": 0,
+    "total": 2578,
+    "n_added": 5,
+    "n_removed": 4,
     "added": [
-      "FUSIONCX",
-      "IIRM"
+      "BONFIG",
+      "ICICILIFE",
+      "SMT",
+      "TONBO",
+      "ZETWERK"
     ]
   },
-  "summary": "Daily: OHLCV for 2575/2577 \u00b7 market cap 2575 \u00b7 sector 2575 \u00b7 full 52w-history 2174. Scraped 1 new symbol(s) for sector (1 classified). Universe refreshed: +2 new / -0 delisted (now 2577)."
+  "summary": "Daily: OHLCV for 2572/2578 \u00b7 market cap 2572 \u00b7 sector 2572 \u00b7 full 52w-history 2171. Scraped 1 new symbol(s) for sector (1 classified). Universe refreshed: +5 new / -4 delisted (now 2578)."
 }
