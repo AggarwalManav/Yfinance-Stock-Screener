@@ -1,7 +1,7 @@
 {
-  "mode": "daily",
-  "generated_at_utc": "2026-10-23T05:10:58+00:00",
-  "duration_min": 9.1,
+  "mode": "recover-sector",
+  "generated_at_utc": "2026-10-23T08:18:45+00:00",
+  "duration_min": 0.2,
   "asof": "2026-10-23",
   "universe": 2578,
   "rows": 2572,
@@ -23,18 +23,7 @@
     "TONBO",
     "ZETWERK"
   ],
-  "added_type": "OHLCV",
-  "universe_delta": {
-    "total": 2578,
-    "n_added": 5,
-    "n_removed": 4,
-    "added": [
-      "BONFIG",
-      "ICICILIFE",
-      "SMT",
-      "TONBO",
-      "ZETWERK"
-    ]
-  },
-  "summary": "Daily: OHLCV for 2572/2578 \u00b7 market cap 2572 \u00b7 sector 2572 \u00b7 full 52w-history 2171. Scraped 1 new symbol(s) for sector (1 classified). Universe refreshed: +5 new / -4 delisted (now 2578)."
+  "added_type": "sector",
+  "refetched": 9,
+  "summary": "Retry-missing screener re-scrape \u2014 re-fetched 9 symbol(s) (0 err). Now: sector 2572/2572, P/E 2506/2572, market cap 2572/2572."
 }
