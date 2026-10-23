@@ -1,29 +1,33 @@
 {
-  "mode": "recover-sector",
-  "generated_at_utc": "2026-10-23T08:18:45+00:00",
-  "duration_min": 0.2,
+  "mode": "daily",
+  "generated_at_utc": "2026-10-23T16:05:33+00:00",
+  "duration_min": 13.6,
   "asof": "2026-10-23",
   "universe": 2578,
-  "rows": 2572,
-  "history_retrieved": 2572,
-  "history_missing": 6,
-  "market_cap_present": 2572,
-  "sector_present": 2572,
-  "full_history": 2171,
+  "rows": 2573,
+  "history_retrieved": 2573,
+  "history_missing": 5,
+  "market_cap_present": 2573,
+  "sector_present": 2573,
+  "full_history": 2170,
   "cap_tiers": {
-    "small": 2322,
+    "small": 2323,
     "mid": 150,
     "large": 100
   },
   "missing_symbols": [
     "BONFIG",
     "ICICILIFE",
-    "IIRM",
     "SMT",
     "TONBO",
     "ZETWERK"
   ],
-  "added_type": "sector",
-  "refetched": 9,
-  "summary": "Retry-missing screener re-scrape \u2014 re-fetched 9 symbol(s) (0 err). Now: sector 2572/2572, P/E 2506/2572, market cap 2572/2572."
+  "added_type": "OHLCV",
+  "universe_delta": {
+    "total": 2578,
+    "n_added": 0,
+    "n_removed": 0,
+    "added": []
+  },
+  "summary": "Daily: OHLCV for 2573/2578 \u00b7 market cap 2573 \u00b7 sector 2573 \u00b7 full 52w-history 2170. Universe refreshed: +0 new / -0 delisted (now 2578)."
 }
