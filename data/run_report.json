@@ -1,12 +1,12 @@
 {
-  "mode": "fundamentals",
-  "generated_at_utc": "2026-10-24T07:51:49+00:00",
-  "duration_min": 24.3,
+  "mode": "daily",
+  "generated_at_utc": "2026-10-25T07:19:12+00:00",
+  "duration_min": 0.2,
   "asof": "2026-10-22",
-  "universe": 2578,
+  "universe": 2583,
   "rows": 2578,
   "history_retrieved": 2578,
-  "history_missing": 0,
+  "history_missing": 5,
   "market_cap_present": 2578,
   "sector_present": 2574,
   "full_history": 2170,
@@ -15,8 +15,15 @@
     "mid": 150,
     "large": 100
   },
-  "missing_symbols": [],
-  "added_type": "fundamentals",
-  "refetched": 2578,
-  "summary": "Weekly (Saturday) shares/market-cap refresh \u2014 re-pulled all 2578 symbols (market cap 2578, sector 2574)."
+  "missing_symbols": [
+    "CLCIND",
+    "LASA",
+    "SELMC",
+    "SPELS",
+    "UNIVAFOODS"
+  ],
+  "added_type": "none",
+  "market_closed": true,
+  "last_session": "2026-10-23",
+  "summary": "Market closed today (Sunday) \u2014 no new NSE session. Showing the last trading day (2026-10-23); snapshot unchanged."
 }
