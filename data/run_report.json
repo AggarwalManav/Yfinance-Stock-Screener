@@ -1,29 +1,36 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-25T07:19:12+00:00",
-  "duration_min": 0.2,
-  "asof": "2026-10-22",
+  "generated_at_utc": "2026-10-28T16:39:42+00:00",
+  "duration_min": 13.5,
+  "asof": "2026-10-28",
   "universe": 2583,
-  "rows": 2578,
-  "history_retrieved": 2578,
-  "history_missing": 5,
-  "market_cap_present": 2578,
-  "sector_present": 2574,
-  "full_history": 2170,
+  "rows": 2581,
+  "history_retrieved": 2581,
+  "history_missing": 2,
+  "market_cap_present": 2581,
+  "sector_present": 2576,
+  "full_history": 2175,
   "cap_tiers": {
-    "small": 2328,
+    "small": 2331,
     "mid": 150,
     "large": 100
   },
   "missing_symbols": [
-    "CLCIND",
-    "LASA",
-    "SELMC",
-    "SPELS",
-    "UNIVAFOODS"
+    "JPL",
+    "SHIVAM-RE1"
   ],
-  "added_type": "none",
-  "market_closed": true,
-  "last_session": "2026-10-23",
-  "summary": "Market closed today (Sunday) \u2014 no new NSE session. Showing the last trading day (2026-10-23); snapshot unchanged."
+  "added_type": "OHLCV",
+  "universe_delta": {
+    "total": 2583,
+    "n_added": 5,
+    "n_removed": 5,
+    "added": [
+      "JPL",
+      "KHAZANCHI",
+      "PARASHLTH",
+      "SHIVAM-RE1",
+      "SUDARSHAN"
+    ]
+  },
+  "summary": "Daily: OHLCV for 2581/2583 \u00b7 market cap 2581 \u00b7 sector 2576 \u00b7 full 52w-history 2175. Scraped 3 new symbol(s) for sector (3 classified). Universe refreshed: +5 new / -5 delisted (now 2583)."
 }
