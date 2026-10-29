@@ -1,36 +1,32 @@
 {
   "mode": "daily",
-  "generated_at_utc": "2026-10-28T16:39:42+00:00",
-  "duration_min": 13.5,
-  "asof": "2026-10-28",
-  "universe": 2583,
-  "rows": 2581,
-  "history_retrieved": 2581,
+  "generated_at_utc": "2026-10-29T12:24:21+00:00",
+  "duration_min": 12.1,
+  "asof": "2026-10-29",
+  "universe": 2584,
+  "rows": 2582,
+  "history_retrieved": 2582,
   "history_missing": 2,
-  "market_cap_present": 2581,
-  "sector_present": 2576,
+  "market_cap_present": 2582,
+  "sector_present": 2577,
   "full_history": 2175,
   "cap_tiers": {
-    "small": 2331,
+    "small": 2332,
     "mid": 150,
     "large": 100
   },
   "missing_symbols": [
-    "JPL",
+    "BONDADA",
     "SHIVAM-RE1"
   ],
   "added_type": "OHLCV",
   "universe_delta": {
-    "total": 2583,
-    "n_added": 5,
-    "n_removed": 5,
+    "total": 2584,
+    "n_added": 1,
+    "n_removed": 0,
     "added": [
-      "JPL",
-      "KHAZANCHI",
-      "PARASHLTH",
-      "SHIVAM-RE1",
-      "SUDARSHAN"
+      "BONDADA"
     ]
   },
-  "summary": "Daily: OHLCV for 2581/2583 \u00b7 market cap 2581 \u00b7 sector 2576 \u00b7 full 52w-history 2175. Scraped 3 new symbol(s) for sector (3 classified). Universe refreshed: +5 new / -5 delisted (now 2583)."
+  "summary": "Daily: OHLCV for 2582/2584 \u00b7 market cap 2582 \u00b7 sector 2577 \u00b7 full 52w-history 2175. Scraped 1 new symbol(s) for sector (1 classified). Universe refreshed: +1 new / -0 delisted (now 2584)."
 }
