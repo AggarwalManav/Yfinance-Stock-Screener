@@ -1,32 +1,24 @@
 {
-  "mode": "daily",
-  "generated_at_utc": "2026-10-29T12:24:21+00:00",
-  "duration_min": 12.1,
+  "mode": "fundamentals",
+  "generated_at_utc": "2026-10-31T09:04:33+00:00",
+  "duration_min": 28.9,
   "asof": "2026-10-29",
   "universe": 2584,
-  "rows": 2582,
-  "history_retrieved": 2582,
-  "history_missing": 2,
+  "rows": 2583,
+  "history_retrieved": 2583,
+  "history_missing": 1,
   "market_cap_present": 2582,
   "sector_present": 2577,
-  "full_history": 2175,
+  "full_history": 2176,
   "cap_tiers": {
-    "small": 2332,
+    "small": 2333,
     "mid": 150,
     "large": 100
   },
   "missing_symbols": [
-    "BONDADA",
     "SHIVAM-RE1"
   ],
-  "added_type": "OHLCV",
-  "universe_delta": {
-    "total": 2584,
-    "n_added": 1,
-    "n_removed": 0,
-    "added": [
-      "BONDADA"
-    ]
-  },
-  "summary": "Daily: OHLCV for 2582/2584 \u00b7 market cap 2582 \u00b7 sector 2577 \u00b7 full 52w-history 2175. Scraped 1 new symbol(s) for sector (1 classified). Universe refreshed: +1 new / -0 delisted (now 2584)."
+  "added_type": "fundamentals",
+  "refetched": 2583,
+  "summary": "Weekly (Saturday) shares/market-cap refresh \u2014 re-pulled all 2583 symbols (market cap 2582, sector 2577)."
 }
