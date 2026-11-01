@@ -1,14 +1,14 @@
 {
-  "mode": "fundamentals",
-  "generated_at_utc": "2026-10-31T09:04:33+00:00",
-  "duration_min": 28.9,
+  "mode": "scrape",
+  "generated_at_utc": "2026-11-01T08:09:54+00:00",
+  "duration_min": 62.7,
   "asof": "2026-10-29",
   "universe": 2584,
   "rows": 2583,
   "history_retrieved": 2583,
   "history_missing": 1,
-  "market_cap_present": 2582,
-  "sector_present": 2577,
+  "market_cap_present": 2583,
+  "sector_present": 2582,
   "full_history": 2176,
   "cap_tiers": {
     "small": 2333,
@@ -18,7 +18,7 @@
   "missing_symbols": [
     "SHIVAM-RE1"
   ],
-  "added_type": "fundamentals",
-  "refetched": 2583,
-  "summary": "Weekly (Saturday) shares/market-cap refresh \u2014 re-pulled all 2583 symbols (market cap 2582, sector 2577)."
+  "added_type": "sector",
+  "refetched": 2584,
+  "summary": "Full monthly screener re-scrape \u2014 re-fetched 2584 symbol(s) (0 err). Now: sector 2582/2583, P/E 2513/2583, market cap 2583/2583."
 }
