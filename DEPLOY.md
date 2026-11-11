@@ -3,16 +3,17 @@
 Fully cloud-deployable. No Mac, no India IP. Free infra only.
 
 ```
-GitHub Actions (US runner)             GitHub repo            Streamlit Community Cloud
-─ price pull: MANUAL (button)    ──▶   data/*.parquet   ──▶   always-on PUBLIC URL  ◀── anyone
-─ shares/mcap: auto SAT 08:00 IST      (~1 MB, auto-        (view-only; refresh buttons
-─ sector: scraped for new listings      redeploys on push)   auto-hidden on cloud)
+Streamlit Community Cloud (free)                          GitHub repo (storage only)
+─ dashboard + PUBLIC URL                                  data/*.parquet, *.csv
+─ refresh buttons run run_daily.py ON THIS SERVER  ──▶    one REST-API commit per job
+  (dashboard/jobs.py, one job at a time, password-gated)  ──▶ push redeploys the app
 ```
 
-Why this works where v1 couldn't: **v1 scraped NSE, which geoblocks non-India IPs** → the pull
-only ran on Manav's Mac. **v2 pulls prices from Yahoo (yfinance) and sector/industry from
-screener.in — both reachable from GitHub's US runners** (screener.in has no bot wall), so the
-producer runs entirely on GitHub. The Mac is out of the loop.
+**No GitHub Actions, no cron, no GitHub CPU.** Actions was dropped on 2026-11-11 after the account's
+Actions got billing-locked. GitHub is now only git storage, written via the REST API (blobs → tree →
+commit → ref), the same write path as the watchlist Save. Every refresh is a manual button. A job
+dies if the app restarts or redeploys mid-run (that includes a watchlist Save, which redeploys); in
+that case nothing gets committed, so just re-press the button.
 
 ## One-time setup
 
@@ -24,20 +25,13 @@ gh repo create nse-screener-v2 --private --source . --push   # or create on gith
 ```
 The included data snapshot is committed so the dashboard has data on first deploy.
 
-### 2. Producers run themselves
-Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `contents: write`:
-- **`daily.yml` — price pull, MANUAL.** `workflow_dispatch` only (dashboard button or Actions →
-  Run workflow). Pulls OHLCV, refreshes the universe, scrapes screener.in for any new-listing
-  sectors, and tops up shares older than 7 days. Fast (~5–10 min).
-- **`weekly-fundamentals.yml` — shares/market cap, AUTOMATIC.** Cron `30 2 * * 6` (Sat 08:00 IST)
-  + manual trigger. Full ~15–20 min Yahoo `.info` re-pull for the whole universe; its result shows
-  in the dashboard's Fundamentals box.
-- **`monthly-screener.yml` — sector / P/E / shares, AUTOMATIC.** Cron `0 1 1 * *` (1st of month,
-  06:30 IST) + manual trigger. Full ~45–50 min screener.in re-scrape (`run_daily.py --mode scrape`)
-  that refreshes the sector map, the microcap market-cap fallback **and the EPS behind P/E**, then
-  retags the snapshot. Monthly because EPS only moves at earnings (≈quarterly); the P/E *value*
-  stays price-fresh daily on its own. Its result shows in the dashboard's **Sector · P/E** box.
-- First run: Actions tab → **daily-producer** → **Run workflow** to populate immediately.
+### 2. Secrets (Streamlit → app → Settings → Secrets)
+```toml
+gh_token = "github_pat_..."        # fine-grained, this repo only, Contents: Read and write
+refresh_password = "..."           # gates the Data-refresh buttons on the public URL
+```
+Cadence is now on you (nothing is scheduled): **Refresh data** each trading day after close,
+**Full shares / market-cap refresh** about weekly, **Full screener.in re-scrape** about monthly.
 
 ### 3. Deploy the dashboard (Streamlit Community Cloud)
 - share.streamlit.io → sign in with GitHub → **New app**.
@@ -87,13 +81,12 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   **and** all-time high/low, % above each low, and clickable same-tier rivals).
 
 ## How refresh works
-- **Price data — manual.** Dashboard 🔄 **Refresh data** button (or Actions → daily-producer → Run
-  workflow). *Rate-limited to one run per 10 minutes* and disabled while a run is in progress so
-  rapid clicks can't trigger Yahoo rate-limiting. **Retry missing records** (`recover`) re-pulls
+- **Price data — manual.** Dashboard 🔄 **Refresh data** button. It runs on the Streamlit server,
+  and only one job runs at a time (every button is disabled while one runs). **Retry missing records** (`recover`) re-pulls
   only the symbols missing from the last snapshot. Buttons appear only when a token is configured
   (below); otherwise the view is a read-only notice.
-- **Shares / market cap — Yahoo (`.info`) first, screener.in as fallback.** Automatic every Saturday
-  (cron, no button); result lands in the dashboard's Fundamentals box. Market cap = daily price × shares,
+- **Shares / market cap — Yahoo (`.info`) first, screener.in as fallback.** Manual **Full shares /
+  market-cap refresh** button (run it about weekly); result lands in the dashboard's Fundamentals box. Market cap = daily price × shares,
   so it's current every price pull. **Yahoo `.info` has no fundamentals for a large chunk of NSE microcaps**
   (a full fresh pull returns shares for only ~10 of ~126) — not flakiness, a structural gap. For those,
   **screener.in supplies the market cap**: the sector scrape also captures each company's Market Cap +
@@ -102,15 +95,15 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
   (`shares_source="screener"`). Result: market-cap coverage is ~100%. **Retry missing market caps**
   (`recover-fund`) still re-pulls Yahoo `.info` for the missing symbols (forcing past the 7-day cache);
   the screener fallback then fills whatever Yahoo still can't. The screener caps/shares are refreshed
-  by the **monthly** `monthly-screener.yml` re-scrape (below); **Retry missing screener records** does
+  by the **Full screener.in re-scrape** button (below); **Retry missing screener records** does
   it on demand for the still-missing symbols.
 - **P/E ratio — screener.in, daily-fresh on price.** The sector scrape also captures each company's
   **Stock P/E** and stores an *implied EPS* (scrape price ÷ P/E) in `data/screener_sectors.csv`;
   `build._fill_screener_pe()` recomputes **P/E = today's price ÷ EPS** so it tracks price moves every
   pull (shown as the **"P/E"** column + on the detail page). Caveat: unlike shares (near-static), **EPS
   refreshes each quarter** when results drop — the stored EPS is frozen at scrape time, so re-run
-  the stored EPS is refreshed **automatically on the 1st of each month** by `monthly-screener.yml`
-  (full screener re-scrape → retag), so P/E self-heals after every earnings season with no manual step.
+  the stored EPS is refreshed by the **Full screener.in re-scrape** button (run it about monthly,
+  and after each results season).
   Need it sooner (e.g. right after a big result)? Hit **Dashboard → Data refresh → ♻️ Retry missing
   screener records**, or run the full scrape manually with `python run_daily.py --mode scrape`.
   Blank (shown as `—`, present in every table + the detail page) for stocks screener reports
@@ -120,18 +113,15 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
 - **Sector/industry — automatic.** The daily price pull scrapes screener.in for any brand-new
   listing; existing classifications are reused from the committed map.
 - **Coverage counts** (OHLCV X/2564, market cap, sector, full-history, missing list) come from
-  `data/run_report.json`, which the producer commits each run. **Live run status** (in-progress /
-  succeeded / failed) is polled from GitHub; the *counts* update a few minutes later, once the run
-  finishes and the app redeploys. Live per-symbol progress isn't possible with a remote producer.
+  `data/run_report.json`, which the producer commits each run. **Live job status** (elapsed time,
+  RAM, log tail) updates every 5 s. The *counts* update once the job commits and the app redeploys.
 - The dashboard always shows a green/amber **freshness banner** so viewers know the vintage.
 
-### Enable the in-dashboard refresh button
+### Enable the in-dashboard refresh buttons
 1. **Create a fine-grained PAT** — github.com → Settings → Developer settings → Fine-grained
    tokens → *Generate new token*. Repo access: **only** `Yfinance-Stock-Screener`.
-   Permissions: **Actions → Read and write** (to fire the refresh workflow) **and Contents → Read
-   and write** (so the ⭐ Watchlists **Save** can commit `data/watchlists.csv`). Copy the token.
-   *(If you keep an older Actions-only token, the refresh buttons still work but Save can't share —
-   it'll report a 403 and write the local file only until you add the Contents permission.)*
+   Permissions: **Contents → Read and write** only (refresh jobs and the ⭐ Watchlists **Save**
+   both commit through it). Copy the token.
 2. **Add it to Streamlit secrets** — in the Streamlit Cloud app: *Settings → Secrets* → paste:
    ```toml
    gh_token = "github_pat_..."
@@ -142,7 +132,7 @@ Two workflows, both using the built-in `GITHUB_TOKEN` (no secrets) with `content
    ```
 3. Save → the app reloads with the **🔄 Refresh data now** button (and a password field if set).
 - The token lives only in Streamlit secrets (never in git — `.streamlit/secrets.toml` is
-  gitignored). Scope is limited to this one repo (Actions + Contents), so even if leaked it can't
+  gitignored). Scope is limited to this one repo (Contents), so even if leaked it can't
   touch other repos; Contents write means it *can* commit to this repo (that's how Save works), so
   rotate it if exposed.
 

@@ -3,8 +3,8 @@
   📊 Screener        the staged momentum/volume funnel (universe → market-cap shortlist)
   🏢 Sector analysis universe → grouped by sector → top-5 leaders per sector, near-low tagged
   📉 52-week lows    every stock trading within a ±% band of its 52-week low, closest first
-  🔄 Data refresh    trigger the GitHub Actions producer (price / retry-missing / fundamentals)
-                     and see how much of the universe came through (from data/run_report.json)
+  🔄 Data refresh    run the producer jobs on the app server (dashboard/jobs.py) and see how
+                     much of the universe came through (from data/run_report.json)
 
 Tables are native st.dataframe with a multiselect filter bar above each one (pick sector /
 cap tier / industry from a list). Click any row to open that stock's detail page. Prices are
@@ -16,6 +16,7 @@ import base64
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -23,6 +24,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
+from dashboard import jobs
 
 st.set_page_config(page_title="NSE Momentum Screener", layout="wide")
 
@@ -324,13 +326,11 @@ def load_report():
         return None
 
 
-# --------------------------------------------------------- GitHub-triggered refresh
-# The producer runs on GitHub Actions (Yahoo is reachable from any IP — no Mac / India-IP
-# dependency). These helpers fire that workflow via the GitHub API and read run status.
-# All require a fine-grained PAT with actions:read+write in st.secrets["gh_token"]; without
-# it the refresh page is a read-only notice and the rest of the app is unaffected.
+# --------------------------------------------------------- In-app refresh jobs
+# Jobs run ON the Streamlit host (dashboard/jobs.py), not on GitHub Actions. Results are committed
+# to main via the GitHub REST API with st.secrets["gh_token"] (Contents: write) — the same write
+# the watchlist Save uses. No Actions minutes involved.
 _GH_API = "https://api.github.com"
-_WORKFLOW = "daily.yml"
 
 
 def _gh_cfg():
@@ -347,49 +347,6 @@ def _gh_cfg():
 def _gh_headers(token):
     return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28"}
-
-
-def _trigger_github_refresh(repo, token, mode="daily", ref="main"):
-    """POST a workflow_dispatch with the chosen mode. Never raises; returns (ok, message)."""
-    import requests
-    url = f"{_GH_API}/repos/{repo}/actions/workflows/{_WORKFLOW}/dispatches"
-    try:
-        r = requests.post(url, json={"ref": ref, "inputs": {"mode": mode}},
-                          headers=_gh_headers(token), timeout=15)
-    except Exception as e:
-        return False, f"Couldn't reach GitHub: {e}"
-    if r.status_code == 204:
-        return True, f"'{mode}' refresh started on GitHub Actions."
-    return False, f"GitHub returned {r.status_code}: {r.text[:200]}"
-
-
-def _gh_recent_runs(repo, token, n=8):
-    """Recent producer runs (newest first) with IST-localised dates. [] on any failure."""
-    import requests
-    url = f"{_GH_API}/repos/{repo}/actions/runs?per_page={n}"
-    try:
-        r = requests.get(url, headers=_gh_headers(token), timeout=15)
-        if r.status_code != 200:
-            return []
-        runs = r.json().get("workflow_runs", [])
-    except Exception:
-        return []
-    out = []
-    for w in runs:
-        ca = w.get("created_at")
-        try:
-            ist = pd.Timestamp(ca).tz_convert("Asia/Kolkata")
-        except Exception:
-            ist = None
-        out.append({
-            "status": w.get("status"), "conclusion": w.get("conclusion"),
-            "created_ts": ist,                               # tz-aware IST Timestamp (or None)
-            "created_ist": (ist.strftime("%Y-%m-%d %H:%M IST") if ist is not None else ca),
-            "created_date_ist": (ist.date() if ist is not None else None),
-            "event": w.get("event"), "url": w.get("html_url"),
-            "title": w.get("display_title") or w.get("name", "run"),
-        })
-    return out
 
 
 def _asof(df):
@@ -414,8 +371,7 @@ def _freshness_banner(asof):
         st.success(f"✅ Data as of **{d.date()}** — up to date.")
     else:
         st.warning(f"⚠️ Data as of **{d.date()}** — about {bdays} trading days old. "
-                   "The daily GitHub Actions run (18:00 IST) may not have run yet, or "
-                   "use the Data-refresh view.")
+                   "Press **Refresh data** in the Data-refresh view.")
 
 
 # --------------------------------------------------------------- data + session
@@ -1180,6 +1136,47 @@ def _log_target(mode):
     return "log_price"
 
 
+_JOB_LABELS = {
+    "daily": "Refresh data", "recover": "Retry missing records",
+    "fundamentals": "Full shares / market-cap refresh", "recover-fund": "Retry missing market caps",
+    "scrape": "Full screener.in re-scrape", "recover-sector": "Retry missing screener records",
+}
+_JOB_ETA = {"daily": "~5–10 min", "recover": "~1–3 min", "fundamentals": "~15–20 min",
+            "recover-fund": "~2–5 min", "scrape": "~45–50 min", "recover-sector": "~2–10 min"}
+
+
+@st.fragment(run_every=5)
+def _job_status():
+    """Live job panel — re-renders itself every 5 s without rerunning the page."""
+    s = jobs.state()
+    if s["status"] == "idle":
+        st.caption("No job has run since the app last started.")
+        return
+    label = _JOB_LABELS.get(s["mode"], s["mode"])
+    t_end = s["ended"] or time.time()
+    mins = (t_end - s["started"]) / 60
+    mem = (f" · RAM {s['rss_mb']} MB now / {s['peak_rss_mb']} MB peak"
+           if s["status"] == "running" and s["rss_mb"] else
+           (f" · peak RAM {s['peak_rss_mb']} MB" if s["peak_rss_mb"] else ""))
+    if s["status"] == "running":
+        st.info(f"⏳ **{label}** running on the app server — {mins:.1f} min so far"
+                f" (usually {_JOB_ETA.get(s['mode'], '?')}){mem}. It runs server-side, so you "
+                "can close this tab. Don't save watchlists until it finishes: a save redeploys "
+                "the app and kills the job.")
+    elif s["status"] == "done":
+        st.success(f"✅ **{label}** finished in {mins:.1f} min{mem}. {s['message']} "
+                   "The app redeploys with the new data in ~1–2 min.")
+    else:
+        st.error(f"❌ **{label}** failed after {mins:.1f} min{mem}. {s['message']}")
+    with st.expander("Log tail", expanded=(s["status"] == "failed")):
+        st.code(jobs.tail(20) or "(empty)", language=None)
+    if s["status"] != "running" and st.session_state.get("_job_was_running"):
+        st.session_state["_job_was_running"] = False
+        st.rerun()          # full rerun once so the buttons re-enable
+    if s["status"] == "running":
+        st.session_state["_job_was_running"] = True
+
+
 def page_refresh():
     st.title("Data refresh")
     repo, token, pw = _gh_cfg()
@@ -1187,151 +1184,95 @@ def page_refresh():
 
     with st.expander("ℹ️ How the data refreshes"):
         st.markdown(
-            "- **Refresh data (manual)** → pulls the latest OHLCV for the whole universe and "
-            "everything derived from it (momentum, 52-week + all-time high/low). It also "
-            "**refreshes the universe** (Angel One + Upstox lists) so new IPOs are added / "
-            "delistings removed, **scrapes screener.in for any brand-new listings'** sector, and "
-            "tops up shares for symbols older than 7 days. Fast (~5–10 min).\n"
-            "- **Retry missing records** → re-pulls only the symbols with no OHLCV in the last "
-            "snapshot (absent rows).\n"
-            "- **Retry missing market caps** → re-pulls Yahoo `.info` for only the symbols missing "
-            "shares/market cap (bypasses the 7-day cache). Use after a Saturday run leaves gaps.\n"
-            "- **Shares / market cap** → refreshed for the *whole* universe **automatically every "
-            "Saturday** (a slow ~15–20 min Yahoo `.info` pull, kept off the daily path) — **from "
-            "Yahoo, not screener.in**. Shares change only on corp actions, so weekly is plenty.\n"
-            "- **Sector / industry · P/E** → from screener.in, re-scraped for the *whole* universe "
-            "**automatically on the 1st of each month**. P/E stays price-fresh daily (price ÷ stored "
-            "EPS); the monthly scrape refreshes the EPS itself (it only moves at earnings), plus "
-            "shares and reclassifications.\n"
+            "All refreshes are **manual buttons**, and the jobs run **on this app's own server** "
+            "(Streamlit Community Cloud). Each finished job commits the new data to the repo, and "
+            "the app redeploys with it in ~1–2 min. Nothing runs on a schedule, so nothing "
+            "runs unless someone presses a button.\n"
+            "- **Refresh data** → latest OHLCV for the whole universe (momentum, 52-week and "
+            "all-time high/low), universe refresh (new IPOs in, delistings out), screener.in sector "
+            "for brand-new listings, and shares for symbols whose cache is older than 7 days. ~5–10 min.\n"
+            "- **Retry missing records** → re-pulls only the symbols with no OHLCV in the last snapshot.\n"
+            "- **Full shares / market-cap refresh** → Yahoo `.info` for the whole universe (~15–20 "
+            "min). Shares only change on corporate actions, so **about once a week** is plenty.\n"
+            "- **Retry missing market caps** → re-pulls `.info` for only the symbols missing it.\n"
+            "- **Full screener.in re-scrape** → sector / industry, the microcap market-cap fallback "
+            "**and the EPS behind P/E** (~45–50 min). EPS moves at earnings, so run it **about "
+            "monthly**. P/E stays price-fresh daily either way.\n"
             "- **Retry missing screener records** → re-scrapes only the symbols with no sector / "
-            "market cap / P/E yet (don't wait for the monthly run).")
+            "market cap / P/E yet.\n\n"
+            "Only **one job runs at a time**. A redeploy or app restart while a job runs kills "
+            "it; nothing gets committed, so just press the button again.")
 
     if not token:
-        st.info("🔄 **Price data** refreshes manually here (needs a GitHub token in Streamlit "
-                "secrets — see DEPLOY.md). **Shares / market cap** refresh automatically every "
-                "**Saturday 08:00 IST** via GitHub Actions, no machine of yours needed.")
-        _report_summary(rep)
-        return
+        st.warning("No `gh_token` in Streamlit secrets — jobs can run but their results can't be "
+                   "committed, so they'd vanish on the next restart. See DEPLOY.md.")
 
-    # optional password gate so a public URL can't spam the workflow
     unlocked = True
     if pw:
         unlocked = (st.text_input("Refresh password", type="password") == pw)
         if not unlocked:
             st.caption("Enter the refresh password to enable the buttons.")
 
-    runs = _gh_recent_runs(repo, token)
-    in_progress = any(r["status"] in ("queued", "in_progress") for r in runs)
-    # cooldown: block another run until COOLDOWN_MIN minutes after the last run started,
-    # so rapid re-clicks can't hammer Yahoo into rate-limiting us.
-    COOLDOWN_MIN = 10
-    now_ist = pd.Timestamp.now(tz="Asia/Kolkata")
-    last_ts = next((r["created_ts"] for r in runs if r["created_ts"] is not None), None)
-    mins_since = ((now_ist - last_ts).total_seconds() / 60) if last_ts is not None else 1e9
-    cooling = mins_since < COOLDOWN_MIN
-    cool_left = max(0, int(round(COOLDOWN_MIN - mins_since))) if cooling else 0
+    st.subheader("Job status")
+    _job_status()
+    _log_completed_run(rep)   # drop each committed run's result into the right box, once
 
-    # live status
-    top = st.columns([4, 1])
-    with top[0]:
-        if runs:
-            r0 = runs[0]
-            if r0["status"] != "completed":
-                st.info(f"⏳ A refresh is **{r0['status'].replace('_',' ')}** "
-                        f"(started {r0['created_ist']}). Click ↻ to update this view.")
-            elif r0["conclusion"] == "success":
-                st.success(f"✅ Last run succeeded · {r0['created_ist']}.")
-            else:
-                st.error(f"❌ Last run **{r0['conclusion']}** · {r0['created_ist']}.")
-        else:
-            st.caption("No recent runs found (or status unavailable).")
-    if top[1].button("↻ Check status", width="stretch"):
+    busy = jobs.state()["status"] == "running"
+    off = (not unlocked) or busy
+
+    def _fire(mode):
+        ok, m = jobs.start(mode, repo, token)
+        label = _JOB_LABELS[mode]
+        _push_log(_log_target(mode), (f"▶️ {label} started ({_JOB_ETA[mode]}). " if ok
+                                      else f"❌ {label} not started. ") + m)
         st.rerun()
 
-    _log_completed_run(rep)   # drop each finished run's result into the right box, once
-
-    def _fire(mode, label):
-        ok, m = _trigger_github_refresh(repo, token, mode)
-        tgt = _log_target(mode)
-        _push_log(tgt, (f"▶️ Triggered {label}. " + m + " Results appear here when the run "
-                        "finishes (~a few min).") if ok else f"❌ {label} failed. {m}")
-        st.rerun()
+    def _btn(col, mode, icon, help_, disabled=False):
+        if col.button(f"{icon} {_JOB_LABELS[mode]}", width="stretch",
+                      disabled=off or disabled, help=help_, key=f"job_{mode}"):
+            _fire(mode)
 
     st.divider()
-    # ── Price data ────────────────────────────────────────────────────────────
     st.subheader("Price data (OHLCV)")
-    daily_disabled = (not unlocked) or in_progress or cooling
     b1, b2 = st.columns(2)
-    if b1.button("🔄 Refresh data", width="stretch", disabled=daily_disabled,
-                 help="Pull the latest OHLCV for the whole universe, refresh the universe, scrape "
-                      "sectors for any new listings, and top up shares older than 7 days. Runs on "
-                      "GitHub Actions; the dashboard auto-updates in ~a few min. "
-                      f"Rate-limited to one run per {COOLDOWN_MIN} min."):
-        _fire("daily", "Refresh data")
-    if in_progress:
-        b1.caption("A run is in progress.")
-    elif cooling:
-        b1.caption(f"⏳ Cooling down — re-runnable in ~{cool_left} min "
-                   "(limit: one run per 10 min to avoid Yahoo rate-limits).")
-    else:
-        b1.caption("Ready — pulls the latest available Yahoo data (EOD after close; "
-                   "delayed intraday during market hours).")
-    if b2.button("♻️ Retry missing records", width="stretch",
-                 disabled=(not unlocked) or in_progress or cooling,
-                 help="Re-pull ONLY the symbols missing from the last snapshot and splice "
-                      "them in. Use when the report below shows missing symbols."):
-        _fire("recover", "Retry missing records")
+    _btn(b1, "daily", "🔄", "Latest OHLCV for the whole universe + universe refresh + new-listing "
+                           "sectors + shares older than 7 days.")
+    _btn(b2, "recover", "♻️", "Re-pull ONLY the symbols missing from the last snapshot.")
     _notif_box("log_price", "Price-data messages")
 
     st.divider()
-    # ── Fundamentals (automatic Saturday job + manual retry-missing) ─────────────
     st.subheader("Fundamentals (market cap · shares)")
     u_f = rep.get("universe", 0) if rep else 0
     u_f = (u_f.get("total", 0) if isinstance(u_f, dict) else u_f) or 0
     mc_missing = max(0, u_f - rep.get("market_cap_present", 0)) if rep else 0
-    st.caption("🗓️ Refreshes **automatically every Saturday (08:00 IST)** for the whole universe "
-               "(a slow Yahoo `.info` pull). **Shares/market cap are Yahoo-first with a screener.in "
-               "fallback**: Yahoo has no fundamentals for a chunk of NSE microcaps, so for those the "
-               "cap comes from screener.in (implied shares × today's price; `shares_source=screener`). "
-               "The button below re-pulls Yahoo `.info` for the still-missing symbols; the screener "
-               "fallback then covers whatever Yahoo can't.")
+    st.caption("Shares and market cap are **Yahoo-first, with a screener.in fallback** (Yahoo has "
+               "no fundamentals for a chunk of NSE microcaps; for those the cap is screener's "
+               "implied shares × today's price, `shares_source=screener`). Run the full refresh "
+               "about weekly.")
     if mc_missing:
-        st.warning(f"⚠️ {mc_missing} symbol(s) currently have no market cap — retry below "
-                   "(and the screener fallback will cover any Yahoo can't supply).")
-    if st.button(f"♻️ Retry missing market caps{f' ({mc_missing})' if mc_missing else ''}",
-                 width="stretch",
-                 disabled=(not unlocked) or in_progress or cooling or not mc_missing,
-                 help="Re-pull Yahoo .info for ONLY the symbols missing shares/market cap and "
-                      "splice them in (bypasses the 7-day cache that would otherwise re-skip "
-                      "them). Runs on GitHub Actions; the dashboard auto-updates in ~a few min."):
-        _fire("recover-fund", "Retry missing market caps")
-    _notif_box("log_fund", "Fundamentals messages (auto Saturday · manual retry)")
+        st.warning(f"⚠️ {mc_missing} symbol(s) currently have no market cap.")
+    f1, f2 = st.columns(2)
+    _btn(f1, "fundamentals", "🗓️", "Full Yahoo .info re-pull for every symbol (~15–20 min).")
+    _btn(f2, "recover-fund", "♻️", "Re-pull .info for ONLY the symbols missing shares/market cap "
+                                  "(bypasses the 7-day cache).", disabled=not mc_missing)
+    _notif_box("log_fund", "Fundamentals messages")
 
     st.divider()
-    # ── Sector / P/E (screener.in: auto monthly full re-scrape + manual retry-missing) ──────
     st.subheader("Sector · P/E (screener.in)")
     sec_missing = max(0, u_f - rep.get("sector_present", 0)) if rep else 0
-    st.caption("🗓️ The sector/industry map, the microcap market-cap fallback **and P/E** all come "
-               "from screener.in. **P/E = today's price ÷ stored EPS**, so the price half is fresh on "
-               "every daily pull — but EPS only moves at earnings (≈quarterly), so the whole map is "
-               "**re-scraped automatically on the 1st of each month** (a ~45–50 min full pull; catches "
-               "every results season and refreshes shares + reclassifications too). The button below "
-               "re-scrapes ONLY the symbols screener is missing or hasn't given a P/E yet.")
+    st.caption("**P/E = today's price ÷ stored EPS**: the price half is fresh on every daily pull, "
+               "while EPS only moves at earnings. Run the full re-scrape about monthly.")
     if sec_missing:
-        st.warning(f"⚠️ {sec_missing} symbol(s) have no screener classification yet — retry below.")
-    if st.button(f"♻️ Retry missing screener records{f' ({sec_missing})' if sec_missing else ''}",
-                 width="stretch",
-                 disabled=(not unlocked) or in_progress or cooling,
-                 help="Re-scrape screener.in for ONLY the symbols it's missing/incomplete for "
-                      "(no sector, no market cap, or no P/E yet) and retag the snapshot. Runs on "
-                      "GitHub Actions; the dashboard auto-updates in ~a few min."):
-        _fire("recover-sector", "Retry missing screener records")
-    _notif_box("log_sector", "Sector / P/E messages (auto monthly · manual retry)")
+        st.warning(f"⚠️ {sec_missing} symbol(s) have no screener classification yet.")
+    s1, s2 = st.columns(2)
+    _btn(s1, "scrape", "🗓️", "Full screener.in re-scrape of every symbol (~45–50 min), then "
+                            "retag the snapshot.")
+    _btn(s2, "recover-sector", "♻️", "Re-scrape ONLY symbols screener is missing/incomplete for.")
+    _notif_box("log_sector", "Sector / P/E messages")
 
     st.divider()
     st.subheader("Last run — coverage")
-    st.caption("Counts come from the committed run report; they update a few minutes after a "
-               "run finishes and the app redeploys (status above is live).")
+    st.caption("From the committed run report; updates after a job's commit redeploys the app.")
     _report_summary(rep)
 
 
