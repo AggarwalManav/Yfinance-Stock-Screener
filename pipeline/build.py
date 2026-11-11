@@ -28,7 +28,7 @@ def _universe_names():
 
 def _screener_classification():
     """symbol -> screener.in 4-tier classification (broad_sector/sector/broad_industry/industry),
-    from the committed static map (pipeline/screener_sectors.py builds it). India-correct and
+    from the local static map (pipeline/screener_sectors.py builds it). India-correct and
     granular — the preferred taxonomy. Returns None if the file isn't present yet."""
     try:
         s = pd.read_csv(config.SCREENER_SECTORS, dtype=str).fillna("")
@@ -154,7 +154,7 @@ def _apply_taxonomy(df):
 
 
 def retag(existing: pd.DataFrame) -> pd.DataFrame:
-    """Re-apply the taxonomy to an existing snapshot from the committed screener.in map, with no
+    """Re-apply the taxonomy to an existing snapshot from the local screener.in map, with no
     Yahoo pull (classification is static and price-independent). Recomputes cross-sectional fields
     since sector grouping may change."""
     return _cross_section(_apply_taxonomy(existing))
@@ -183,7 +183,7 @@ def apply_sticky_listing(df: pd.DataFrame, prior: pd.DataFrame) -> pd.DataFrame:
 def _fill_screener_mcap(df: pd.DataFrame) -> pd.DataFrame:
     """Fallback market cap for symbols Yahoo .info has no shares/marketCap for (a large chunk of
     the NSE microcap universe). screener.in carries a market cap for them; we stored an implied
-    share count (cap / scrape-time price) in the committed map, so here we recompute a DAILY-FRESH
+    share count (cap / scrape-time price) in the local map, so here we recompute a DAILY-FRESH
     cap = today's price × those shares — identical formula to the Yahoo-shares path. Only fills
     where Yahoo left market_cap_cr NaN; idempotent, so safe inside _cross_section."""
     scr = _screener_classification()
@@ -204,7 +204,7 @@ def _fill_screener_mcap(df: pd.DataFrame) -> pd.DataFrame:
 
 def _fill_screener_pe(df: pd.DataFrame) -> pd.DataFrame:
     """P/E for every stock, from screener.in. We stored an implied EPS (scrape price / scrape P/E)
-    in the committed map, so here we recompute a DAILY-FRESH P/E = today's price / EPS — same
+    in the local map, so here we recompute a DAILY-FRESH P/E = today's price / EPS — same
     freshness trick as the market-cap fallback. NaN where EPS is missing (loss-makers screener
     shows no P/E for, or symbols not yet scraped). Idempotent, so safe inside _cross_section."""
     df = df.copy()

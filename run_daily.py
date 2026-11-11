@@ -28,9 +28,9 @@ from pipeline import fetch, build, universe, screener_sectors
 
 
 def _scrape_missing_sectors(syms):
-    """Scrape screener.in for ONLY the symbols not yet in the committed classification map
+    """Scrape screener.in for ONLY the symbols not yet in the local classification map
     (new listings). On a normal day that's zero; an IPO day is a handful — seconds. Best-effort:
-    screener being unreachable from the runner just leaves those symbols 'Unknown' until next
+    screener being unreachable just leaves those symbols 'Unknown' until next
     run, never fails the pull. Returns (n_scraped, n_classified)."""
     try:
         have = set(screener_sectors._load_existing())
@@ -108,7 +108,7 @@ def main(mode="daily", limit=None, force=False):
     uni_info = None
 
     if mode == "retag":
-        # Re-apply sector/industry classification from the committed screener.in map. No Yahoo
+        # Re-apply sector/industry classification from the local screener.in map. No Yahoo
         # pull — classification is static and price-independent, so this works any day.
         if not config.SNAPSHOT.exists():
             print("[retag] no snapshot to retag — run a daily first", flush=True)

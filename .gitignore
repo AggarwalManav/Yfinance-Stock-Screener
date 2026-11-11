@@ -5,3 +5,5 @@ logs_*.txt
 data/.refresh.lock
 .streamlit/secrets.toml
 logs/
+# live data lives here, created from seed/ on first run; never tracked so `git pull` can't conflict
+data/

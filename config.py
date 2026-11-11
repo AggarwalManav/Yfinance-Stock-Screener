@@ -1,23 +1,29 @@
-"""Paths + tunables for the yfinance-based NSE screener producer.
+"""Paths + tunables for the NSE screener. Everything runs locally on this computer.
 
-Design goal: produce a data/daily_snapshot.parquet that is COLUMN-COMPATIBLE with the
-existing dashboard (github.com/AggarwalManav/NSE-Screener) so that dashboard runs
-unchanged — but sourced entirely from Yahoo Finance (yfinance), which is reachable from
-any cloud IP. No NSE/Screener scraping, no India-IP dependency.
+data/  = the LIVE data (snapshot, caches, watchlists). Not tracked by git, so refreshing it
+         never conflicts with `git pull`.
+seed/  = a starter copy of the data, tracked in git. On first run any file missing from data/
+         is copied from seed/, so a fresh clone has a working dashboard immediately.
 """
+import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
+SEED = ROOT / "seed"
 DATA.mkdir(parents=True, exist_ok=True)
+if SEED.is_dir():
+    for _f in SEED.iterdir():
+        if _f.is_file() and not (DATA / _f.name).exists():
+            shutil.copy2(_f, DATA / _f.name)
 
-UNIVERSE_CSV = DATA / "universe.csv"          # seed NSE symbol list (committed)
+UNIVERSE_CSV = DATA / "universe.csv"          # NSE symbol list (self-refreshing)
 FUND_CACHE = DATA / "fundamentals_cache.parquet"   # slow-changing .info fields, TTL'd
 SNAPSHOT = DATA / "daily_snapshot.parquet"    # the dashboard contract output
 CORP_ACTIONS = DATA / "corp_actions.parquet"  # corporate-action ledger (optional; not yet produced)
 EVENTS_REPORT = DATA / "events_report.csv"    # this-run events (optional; not yet produced)
-RUN_REPORT = DATA / "run_report.json"         # last producer run: counts + missing symbols (committed)
-SCREENER_SECTORS = DATA / "screener_sectors.csv"   # static screener.in 4-tier classification (committed)
+RUN_REPORT = DATA / "run_report.json"         # last producer run: counts + missing symbols
+SCREENER_SECTORS = DATA / "screener_sectors.csv"   # screener.in classification + implied shares/EPS
 
 # --- tunables ---
 HISTORY_PERIOD = "max"         # full available history: all-time high/low + (sliced) 52w + momentum

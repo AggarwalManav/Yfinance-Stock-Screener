@@ -3,7 +3,7 @@
   📊 Screener        the staged momentum/volume funnel (universe → market-cap shortlist)
   🏢 Sector analysis universe → grouped by sector → top-5 leaders per sector, near-low tagged
   📉 52-week lows    every stock trading within a ±% band of its 52-week low, closest first
-  🔄 Data refresh    run the producer jobs on the app server (dashboard/jobs.py) and see how
+  🔄 Data refresh    run the producer jobs on this computer (dashboard/jobs.py) and see how
                      much of the universe came through (from data/run_report.json)
 
 Tables are native st.dataframe with a multiselect filter bar above each one (pick sector /
@@ -12,7 +12,6 @@ split/bonus adjusted (auto_adjust), so there is no separate events ledger.
 
 Run:  streamlit run dashboard/app.py
 """
-import base64
 import json
 import re
 import sys
@@ -28,13 +27,10 @@ from dashboard import jobs
 
 st.set_page_config(page_title="NSE Momentum Screener", layout="wide")
 
-# ---------------------------------------------------------- Shared watchlists (repo CSV)
-# Watchlists live in data/watchlists.csv (schema: list_name,symbol), committed to the repo so
-# they PERSIST and are SHARED with everyone on the link. Edits are instant in-session; the
-# ⭐ Watchlists page has an explicit **Save** button that commits the CSV via the GitHub Contents
-# API. Saving (not every click) is what triggers a Streamlit redeploy, so editing stays smooth.
+# ---------------------------------------------------------- Watchlists (local CSV)
+# Watchlists live in data/watchlists.csv (schema: list_name,symbol) on this computer. Edits are
+# instant in-session; the ⭐ Watchlists page's **Save** button writes them to the file.
 WATCHLISTS_CSV = config.SNAPSHOT.parent / "watchlists.csv"
-_WL_REPO_PATH = "data/watchlists.csv"
 _WL_COL = "Watchlist"          # the df column the in-row add/remove button renders under
 
 
@@ -60,7 +56,7 @@ def _watchlists_from_text(text):
 
 
 def _read_watchlists_file():
-    """{list_name: [symbols]} from the committed CSV; {} when absent/unreadable."""
+    """{list_name: [symbols]} from data/watchlists.csv; {} when absent/unreadable."""
     if not WATCHLISTS_CSV.exists():
         return {}
     try:
@@ -70,8 +66,8 @@ def _read_watchlists_file():
 
 
 def _watchlists():
-    """Session working-copy of all watchlists, loaded once from the committed CSV. Edits mutate
-    this dict in-session (instant); Save writes it back to the repo."""
+    """Session working-copy of all watchlists, loaded once from the CSV. Edits mutate this dict
+    in-session (instant); Save writes it back to the file."""
     if "watchlists" not in st.session_state:
         st.session_state.watchlists = _read_watchlists_file()
     return st.session_state.watchlists
@@ -97,8 +93,8 @@ def _active_list():
 
 def _wl_ops():
     """Per-session EDIT LOG (not a snapshot): the individual add/remove-symbol and create/delete-list
-    actions made since load. Save replays these onto the LIVE repo file, so two people editing even
-    the SAME list concurrently both keep their changes (symbol-level merge, not whole-list overwrite)."""
+    actions made since load. Save replays these onto the file as it is on disk, so two tabs editing
+    even the SAME list concurrently both keep their changes (symbol-level merge, not whole-list overwrite)."""
     return st.session_state.setdefault("wl_ops", {"sym": {}, "created": set(), "deleted": set()})
 
 
@@ -207,7 +203,7 @@ def _write_local_wl(csv_text):
 
 
 def _apply_ops(remote, ops):
-    """Replay this session's edit log onto the live repo state (symbol-level merge). Add/remove
+    """Replay this session's edit log onto the on-disk state (symbol-level merge). Add/remove
     apply to individual symbols, so simultaneous edits to the SAME list by two people both stick;
     created lists appear, deleted lists drop. The only true conflict — one person adds a symbol
     while the other removes that exact symbol from that exact list at the same moment — resolves
@@ -230,72 +226,20 @@ def _apply_ops(remote, ops):
 
 
 def _save_watchlists():
-    """Commit the watchlists to the repo via the Contents API by REPLAYING this session's edit log
-    (add/remove-symbol, create/delete-list) onto the live repo file — a symbol-level merge, not a
-    whole-file overwrite. So two people editing at the same time, even the same list, both keep
-    their changes. Returns a human status string."""
-    data = _watchlists()
-    ops = _wl_ops()
-    repo, token, _ = _gh_cfg()
-
-    # No token → can't reach the shared file; write the working copy locally and stop.
-    if not token:
-        try:
-            _write_local_wl(_wl_to_df(data).to_csv(index=False))
-        except Exception as e:
-            return f"❌ Couldn't write the local CSV: {e}"
-        st.session_state.wl_dirty = False
-        st.session_state.wl_ops = {"sym": {}, "created": set(), "deleted": set()}
-        return ("💾 Saved to the local file only — set a `gh_token` with **Contents: write** in "
-                "Streamlit secrets to share it across viewers (see DEPLOY.md).")
-
-    import requests
-    url = f"{_GH_API}/repos/{repo}/contents/{_WL_REPO_PATH}"
-    # Re-read the LIVE repo file and replay our edits onto it (not a blind overwrite) — this is
-    # what makes simultaneous edits (even to the same list) by different people safe.
+    """Save to data/watchlists.csv by REPLAYING this session's edit log (add/remove-symbol,
+    create/delete-list) onto the file as it is on disk right now — a symbol-level merge, not a
+    whole-file overwrite. So two browser tabs editing at once both keep their changes."""
+    merged = _apply_ops(_read_watchlists_file(), _wl_ops())
     try:
-        g = requests.get(url, headers=_gh_headers(token), params={"ref": "main"}, timeout=15)
-        sha = g.json().get("sha") if g.status_code == 200 else None
-        remote = (_watchlists_from_text(base64.b64decode(g.json().get("content", "")).decode())
-                  if g.status_code == 200 else {})
+        _write_local_wl(_wl_to_df(merged).to_csv(index=False))
     except Exception as e:
-        try:
-            _write_local_wl(_wl_to_df(data).to_csv(index=False))
-            st.session_state.wl_dirty = False
-        except Exception:
-            pass
-        return f"💾 Saved locally, but couldn't reach GitHub to share it: {e}"
-
-    merged = _apply_ops(remote, ops)
-    csv_text = _wl_to_df(merged).to_csv(index=False)
-    try:
-        _write_local_wl(csv_text)
-    except Exception as e:
-        return f"❌ Couldn't write the local CSV: {e}"
-    body = {"message": "data: update watchlists", "branch": "main",
-            "content": base64.b64encode(csv_text.encode()).decode()}
-    if sha:
-        body["sha"] = sha
-    try:
-        p = requests.put(url, headers=_gh_headers(token), json=body, timeout=20)
-    except Exception as e:
-        return f"💾 Saved locally, but couldn't reach GitHub to share it: {e}"
-    if p.status_code in (200, 201):
-        # adopt the merged result as our working copy so the UI shows everyone's latest lists
-        st.session_state.watchlists = merged
-        if st.session_state.get("active_list") not in merged:
-            st.session_state["active_list"] = next(iter(merged), None)
-        st.session_state.wl_dirty = False
-        st.session_state.wl_ops = {"sym": {}, "created": set(), "deleted": set()}
-        return ("✅ Saved & shared — replayed your edits onto the live file and committed. "
-                "Everyone sees it after the app redeploys (~1 min).")
-    if p.status_code == 409:
-        return ("⚠️ Someone else saved at the exact same moment — click **💾 Save** again to "
-                "merge in their change (your edits are still here).")
-    if p.status_code == 403:
-        return ("💾 Saved locally, but the token lacks **Contents: write** (GitHub 403), so it "
-                "isn't shared yet. Broaden the gh_token’s permissions — see DEPLOY.md.")
-    return f"💾 Saved locally, but GitHub returned {p.status_code}: {p.text[:150]}"
+        return f"❌ Couldn't write data/watchlists.csv: {e}"
+    st.session_state.watchlists = merged
+    if st.session_state.get("active_list") not in merged:
+        st.session_state["active_list"] = next(iter(merged), None)
+    st.session_state.wl_dirty = False
+    st.session_state.wl_ops = {"sym": {}, "created": set(), "deleted": set()}
+    return "✅ Saved to data/watchlists.csv."
 
 
 def _wl_save_click():
@@ -319,34 +263,11 @@ def load():
 @st.cache_data(ttl=60)
 def load_report():
     """The producer's last-run tally (counts + missing symbols). Absent until the first
-    run of the new producer has committed it — callers must handle None."""
+    run has written it — callers must handle None."""
     try:
         return json.loads(config.RUN_REPORT.read_text()) if config.RUN_REPORT.exists() else None
     except Exception:
         return None
-
-
-# --------------------------------------------------------- In-app refresh jobs
-# Jobs run ON the Streamlit host (dashboard/jobs.py), not on GitHub Actions. Results are committed
-# to main via the GitHub REST API with st.secrets["gh_token"] (Contents: write) — the same write
-# the watchlist Save uses. No Actions minutes involved.
-_GH_API = "https://api.github.com"
-
-
-def _gh_cfg():
-    """(repo, token, password) from st.secrets. Accessing st.secrets raises when no
-    secrets.toml exists, so the .get calls live inside the try."""
-    default_repo = "AggarwalManav/Yfinance-Stock-Screener"
-    try:
-        return (st.secrets.get("gh_repo", default_repo),
-                st.secrets.get("gh_token"), st.secrets.get("refresh_password"))
-    except Exception:
-        return default_repo, None, None
-
-
-def _gh_headers(token):
-    return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28"}
 
 
 def _asof(df):
@@ -1073,7 +994,7 @@ def page_lows():
 def _report_summary(rep):
     if not rep:
         st.info("No run report yet — it appears after the first run of the new producer "
-                "commits `data/run_report.json` (trigger a refresh below).")
+                "writes `data/run_report.json` (trigger a refresh below).")
         return
     u = rep.get("universe", 0)
     u = (u.get("total", 0) if isinstance(u, dict) else u) or 1   # tolerate legacy dict-typed field
@@ -1166,35 +1087,33 @@ def _job_status():
                         text=f"**{stage}**: {done:,}/{total:,} ({done / total:.0%})")
         else:
             st.progress(0.0, text="Starting…")
-        st.info(f"⏳ **{label}** running on the app server — {mins:.1f} min so far"
-                f" (usually {_JOB_ETA.get(s['mode'], '?')}){mem}. It runs server-side, so you "
-                "can close this tab. Don't save watchlists until it finishes: a save redeploys "
-                "the app and kills the job.")
+        st.info(f"⏳ **{label}** running — {mins:.1f} min so far"
+                f" (usually {_JOB_ETA.get(s['mode'], '?')}){mem}. You can close this tab; keep "
+                "the app (and the computer) running until it finishes.")
     elif s["status"] == "done":
-        st.success(f"✅ **{label}** finished in {mins:.1f} min{mem}. {s['message']} "
-                   "The app redeploys with the new data in ~1–2 min.")
+        st.success(f"✅ **{label}** finished in {mins:.1f} min{mem}. {s['message']}")
     else:
         st.error(f"❌ **{label}** failed after {mins:.1f} min{mem}. {s['message']}")
     with st.expander("Log tail", expanded=(s["status"] == "failed")):
         st.code(jobs.tail(20) or "(empty)", language=None)
     if s["status"] != "running" and st.session_state.get("_job_was_running"):
         st.session_state["_job_was_running"] = False
-        st.rerun()          # full rerun once so the buttons re-enable
+        st.cache_data.clear()   # pick up the freshly written snapshot + report
+        st.rerun()              # full rerun once so the buttons re-enable
     if s["status"] == "running":
         st.session_state["_job_was_running"] = True
 
 
 def page_refresh():
     st.title("Data refresh")
-    repo, token, pw = _gh_cfg()
     rep = load_report()
 
     with st.expander("ℹ️ How the data refreshes"):
         st.markdown(
-            "All refreshes are **manual buttons**, and the jobs run **on this app's own server** "
-            "(Streamlit Community Cloud). Each finished job commits the new data to the repo, and "
-            "the app redeploys with it in ~1–2 min. Nothing runs on a schedule, so nothing "
-            "runs unless someone presses a button.\n"
+            "All refreshes are **manual buttons** and run **on this computer**, writing straight "
+            "into the `data/` folder. Nothing runs on a schedule and nothing goes to any cloud "
+            "service — the only network calls are the public data sources (Yahoo Finance, "
+            "screener.in, the Angel One / Upstox symbol lists).\n"
             "- **Refresh data** → latest OHLCV for the whole universe (momentum, 52-week and "
             "all-time high/low), universe refresh (new IPOs in, delistings out), screener.in sector "
             "for brand-new listings, and shares for symbols whose cache is older than 7 days. ~5–10 min.\n"
@@ -1207,28 +1126,18 @@ def page_refresh():
             "monthly**. P/E stays price-fresh daily either way.\n"
             "- **Retry missing screener records** → re-scrapes only the symbols with no sector / "
             "market cap / P/E yet.\n\n"
-            "Only **one job runs at a time**. A redeploy or app restart while a job runs kills "
-            "it; nothing gets committed, so just press the button again.")
-
-    if not token:
-        st.warning("No `gh_token` in Streamlit secrets — jobs can run but their results can't be "
-                   "committed, so they'd vanish on the next restart. See DEPLOY.md.")
-
-    unlocked = True
-    if pw:
-        unlocked = (st.text_input("Refresh password", type="password") == pw)
-        if not unlocked:
-            st.caption("Enter the refresh password to enable the buttons.")
+            "Only **one job runs at a time**. Stopping the app while a job runs kills it; just "
+            "press the button again.")
 
     st.subheader("Job status")
     _job_status()
-    _log_completed_run(rep)   # drop each committed run's result into the right box, once
+    _log_completed_run(rep)   # drop each finished run's result into the right box, once
 
     busy = jobs.state()["status"] == "running"
-    off = (not unlocked) or busy
+    off = busy
 
     def _fire(mode):
-        ok, m = jobs.start(mode, repo, token)
+        ok, m = jobs.start(mode)
         label = _JOB_LABELS[mode]
         _push_log(_log_target(mode), (f"▶️ {label} started ({_JOB_ETA[mode]}). " if ok
                                       else f"❌ {label} not started. ") + m)
@@ -1279,7 +1188,7 @@ def page_refresh():
 
     st.divider()
     st.subheader("Last run — coverage")
-    st.caption("From the committed run report; updates after a job's commit redeploys the app.")
+    st.caption("From data/run_report.json; updates when a job finishes.")
     _report_summary(rep)
 
 
@@ -1313,11 +1222,10 @@ def _render_watchlist_table(name, present):
 def page_watchlists():
     st.title("⭐ Watchlists")
     data = _watchlists()
-    _, token, _ = _gh_cfg()
-    st.caption("Named watchlists saved to the repo, so they **persist and are shared** with "
-               "everyone on the link — make one per person. Add stocks from any table with the "
-               "in-row button (it adds to your **active** list, picked in the sidebar). Edits are "
-               "instant; click **💾 Save** to commit them for everyone.")
+    st.caption("Named watchlists saved to `data/watchlists.csv` on this computer — make one per "
+               "person. Add stocks from any table with the in-row button (it adds to your "
+               "**active** list, picked in the sidebar). Edits are instant; click **💾 Save** to "
+               "write them to the file.")
 
     # create a new named list (callback runs pre-render, so it can set the sidebar's active_list)
     with st.form("new_wl", clear_on_submit=True):
@@ -1331,20 +1239,17 @@ def page_watchlists():
     s1, s2, s3 = st.columns([1, 1, 3])
     s1.button("💾 Save", type="primary" if dirty else "secondary", width="stretch",
               disabled=not dirty, on_click=_wl_save_click,
-              help="Commit all watchlists to the repo so every viewer sees them.")
+              help="Write all watchlists to data/watchlists.csv.")
     if s2.button("↻ Reload", width="stretch",
-                 help="Discard unsaved edits and reload the shared lists from the repo."):
+                 help="Discard unsaved edits and reload the lists from the file."):
         for k in ("watchlists", "wl_dirty", "wl_ops"):
             st.session_state.pop(k, None)
-        st.session_state["_wl_status"] = "↻ Reloaded the shared lists from the repo."
+        st.session_state["_wl_status"] = "↻ Reloaded the lists from the file."
         st.rerun()
     if st.session_state.get("_wl_status"):
         s3.caption(st.session_state["_wl_status"])
     if dirty:
-        st.caption("● Unsaved changes — click **💾 Save** to share them.")
-    if not token:
-        st.caption("⚠️ No `gh_token` set — **Save** writes the local file only (not shared). "
-                   "See DEPLOY.md to enable sharing.")
+        st.caption("● Unsaved changes — click **💾 Save** to keep them.")
 
     if not data:
         st.info("No watchlists yet. Create one above (e.g. your name and your dad’s).")

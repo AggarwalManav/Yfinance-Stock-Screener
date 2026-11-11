@@ -2,7 +2,7 @@
 
 The authoritative NSE list (EQUITY_L.csv) is geoblocked from cloud IPs — the very reason
 this project uses Yahoo. Instead we derive the main-board equity universe from two PUBLIC,
-no-auth instrument masters that ARE reachable from any IP (incl. GitHub Actions):
+no-auth instrument masters that ARE reachable from any IP:
 
   • Angel One scrip master  → NSE symbols in the equity series (-EQ / -BE). Clean of the
                               bonds/SDLs that pollute a raw segment dump, but includes ETFs.
@@ -11,7 +11,7 @@ no-auth instrument masters that ARE reachable from any IP (incl. GitHub Actions)
 
 Angel ∩ (Upstox ISIN startswith INE) ≈ the NSE main-board equity list, IPOs included the day
 they list. Best-effort with a safety guard: on any fetch failure or an implausibly small
-result, the existing committed universe.csv is kept rather than clobbered.
+result, the existing universe.csv is kept rather than clobbered.
 """
 import config
 

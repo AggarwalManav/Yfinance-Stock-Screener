@@ -6,7 +6,7 @@ Each company page carries the full AMFI/BSE 4-tier breadcrumb:
 e.g. RELIANCE = Energy / Oil, Gas & Consumable Fuels / Petroleum Products / Refineries & Marketing.
 
 This is a STATIC reference: screener.in is scraped once (politely, ~1 req/s) from a machine
-that can reach it, and the result is committed as data/screener_sectors.csv. The daily producer
+that can reach it, and the result is saved as data/screener_sectors.csv. The daily producer
 just joins it onto the snapshot (see pipeline/build.py). Re-run this to refresh the map when the
 universe grows; it's resumable — already-fetched symbols are skipped.
 
