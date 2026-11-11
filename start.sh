@@ -29,6 +29,10 @@ if ! cmp -s requirements.txt .venv/.installed-requirements 2>/dev/null; then
   cp requirements.txt .venv/.installed-requirements
 fi
 
+# skip Streamlit's interactive first-run "Email:" prompt (it would block the launch)
+mkdir -p "$HOME/.streamlit"
+[ -f "$HOME/.streamlit/credentials.toml" ] || printf '[general]\nemail = ""\n' > "$HOME/.streamlit/credentials.toml"
+
 PORT="${PORT:-8501}"
 echo "Opening http://localhost:$PORT  (Ctrl+C to stop)"
 exec .venv/bin/python -m streamlit run dashboard/app.py \

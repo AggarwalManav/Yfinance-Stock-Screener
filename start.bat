@@ -30,6 +30,13 @@ if errorlevel 1 (
   copy /y requirements.txt .venv\.installed-requirements >nul
 )
 
+rem skip Streamlit's interactive first-run "Email:" prompt (it would block the launch)
+if not exist "%USERPROFILE%\.streamlit" mkdir "%USERPROFILE%\.streamlit"
+if not exist "%USERPROFILE%\.streamlit\credentials.toml" (
+  echo [general]> "%USERPROFILE%\.streamlit\credentials.toml"
+  echo email = "">> "%USERPROFILE%\.streamlit\credentials.toml"
+)
+
 if "%PORT%"=="" set PORT=8501
 echo Opening http://localhost:%PORT%  (close this window to stop)
 ".venv\Scripts\python.exe" -m streamlit run dashboard\app.py --server.port %PORT% --server.address localhost --browser.gatherUsageStats false
