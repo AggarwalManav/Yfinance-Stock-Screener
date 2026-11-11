@@ -15,6 +15,8 @@ from yfinance.exceptions import YFRateLimitError
 
 import config
 from pipeline import progress
+import logging
+logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 
 def to_yf(symbol: str) -> str:
@@ -141,6 +143,9 @@ def _fund_one(symbol: str) -> dict:
     }
 
 
+FUND_BLOCK_ABORT = 30   # this many empty .info answers in a row with zero successes = blocked
+
+
 def fundamentals(symbols, ttl_days=None, sleep=0.3, log_every=200):
     """Return a fundamentals DataFrame, reusing a disk cache within TTL and only
     re-pulling stale/missing symbols. This is the slow part; TTL keeps daily runs fast."""
@@ -156,15 +161,33 @@ def fundamentals(symbols, ttl_days=None, sleep=0.3, log_every=200):
     stale = [s for s in symbols if s not in fresh]
     print(f"[fund] {len(fresh)} fresh in cache, {len(stale)} to (re)fetch (ttl={ttl_days}d)", flush=True)
     rows = []
+    got = blocked_streak = 0
     if stale:
         progress.report("Fundamentals (Yahoo .info)", 0, len(stale))
     for i, s in enumerate(stale, 1):
-        rows.append(_fund_one(s))
+        r = _fund_one(s)
+        if r["market_cap_raw"] is None and r["shares_out"] is None:
+            # empty answer (Yahoo 401 "Invalid Crumb"/blocked IP, or no coverage): DON'T write it,
+            # so the cached shares survive. Circuit-breaker if Yahoo is refusing us outright.
+            blocked_streak += 1
+            if got == 0 and blocked_streak >= FUND_BLOCK_ABORT:
+                print(f"[fund] Yahoo .info returned nothing for the first {blocked_streak} symbols "
+                      f"— blocked from this server. Stopping; keeping cached shares (market cap "
+                      f"falls back to cached/screener shares x today's price).", flush=True)
+                progress.report("Fundamentals (Yahoo .info)", len(stale), len(stale))
+                break
+        else:
+            got += 1
+            blocked_streak = 0
+            rows.append(r)
         if i % 5 == 0 or i == len(stale):
             progress.report("Fundamentals (Yahoo .info)", i, len(stale))
         if i % log_every == 0:
-            print(f"[fund] {i}/{len(stale)}", flush=True)
+            print(f"[fund] {i}/{len(stale)} · {got} with data", flush=True)
         time.sleep(sleep)
+    if stale:
+        print(f"[fund] {got} symbols refreshed from Yahoo; empty answers kept their cached row",
+              flush=True)
 
     updated = pd.DataFrame(rows) if rows else pd.DataFrame(columns=cache.columns)
     merged = (pd.concat([cache[~cache["symbol"].isin(updated.get("symbol", []))], updated],
