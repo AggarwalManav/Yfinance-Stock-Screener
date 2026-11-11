@@ -1159,6 +1159,13 @@ def _job_status():
            if s["status"] == "running" and s["rss_mb"] else
            (f" · peak RAM {s['peak_rss_mb']} MB" if s["peak_rss_mb"] else ""))
     if s["status"] == "running":
+        pr = jobs.progress()
+        if pr and pr[2] > 0:
+            stage, done, total = pr
+            st.progress(min(1.0, done / total),
+                        text=f"**{stage}**: {done:,}/{total:,} ({done / total:.0%})")
+        else:
+            st.progress(0.0, text="Starting…")
         st.info(f"⏳ **{label}** running on the app server — {mins:.1f} min so far"
                 f" (usually {_JOB_ETA.get(s['mode'], '?')}){mem}. It runs server-side, so you "
                 "can close this tab. Don't save watchlists until it finishes: a save redeploys "

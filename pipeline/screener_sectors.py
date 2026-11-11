@@ -22,6 +22,7 @@ import pandas as pd
 import requests
 
 import config
+from pipeline import progress
 
 _UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36")
@@ -108,6 +109,8 @@ def refresh(symbols, pace=1.0, force=False, save_every=25, max_backoff=5):
     session.headers.update({"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"})
 
     classified = empty = err = 0
+    if todo:
+        progress.report("screener.in scrape", 0, len(todo))
     for i, sym in enumerate(todo, 1):
         backoff = 20.0
         for attempt in range(max_backoff + 1):
@@ -131,6 +134,7 @@ def refresh(symbols, pace=1.0, force=False, save_every=25, max_backoff=5):
                 err += 1
                 print(f"[screener] {sym}: ERR {type(e).__name__} {str(e)[:60]}", flush=True)
                 break
+        progress.report("screener.in scrape", i, len(todo))
         if i % save_every == 0:
             _save(rows)
             print(f"[screener] {i}/{len(todo)} · {classified} classified · {empty} empty · "

@@ -14,6 +14,7 @@ import yfinance as yf
 from yfinance.exceptions import YFRateLimitError
 
 import config
+from pipeline import progress
 
 
 def to_yf(symbol: str) -> str:
@@ -73,6 +74,8 @@ def history(symbols, period=None):
 
     def _run_batches(syms, tag):
         batches = list(_chunks(syms, config.HISTORY_BATCH))
+        stage = "Price history" if tag == "main" else "Price history (retrying missing)"
+        progress.report(stage, 0, len(syms))
         for bi, batch in enumerate(batches, 1):
             tickers = [to_yf(s) for s in batch]
             try:
@@ -91,6 +94,7 @@ def history(symbols, period=None):
                     if df is not None and not df.empty and "Close" in df:
                         df = df.rename(columns=str.lower)
                         out[s] = df[["open", "high", "low", "close", "volume"]].dropna(subset=["close"])
+            progress.report(stage, min(bi * config.HISTORY_BATCH, len(syms)), len(syms))
             if bi % 5 == 0 or bi == len(batches):
                 print(f"[hist:{tag}] batch {bi}/{len(batches)} · {len(out)} symbols so far", flush=True)
             time.sleep(config.BATCH_SLEEP)
@@ -152,8 +156,12 @@ def fundamentals(symbols, ttl_days=None, sleep=0.3, log_every=200):
     stale = [s for s in symbols if s not in fresh]
     print(f"[fund] {len(fresh)} fresh in cache, {len(stale)} to (re)fetch (ttl={ttl_days}d)", flush=True)
     rows = []
+    if stale:
+        progress.report("Fundamentals (Yahoo .info)", 0, len(stale))
     for i, s in enumerate(stale, 1):
         rows.append(_fund_one(s))
+        if i % 5 == 0 or i == len(stale):
+            progress.report("Fundamentals (Yahoo .info)", i, len(stale))
         if i % log_every == 0:
             print(f"[fund] {i}/{len(stale)}", flush=True)
         time.sleep(sleep)

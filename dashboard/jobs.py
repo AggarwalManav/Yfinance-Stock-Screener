@@ -54,12 +54,29 @@ def _rss_mb(pid):
     return None
 
 
-def tail(n=15):
+def _log_lines():
     p = state()["log"]
     try:
-        return "\n".join(Path(p).read_text(errors="replace").splitlines()[-n:]) if p else ""
+        return Path(p).read_text(errors="replace").splitlines() if p else []
     except Exception:
-        return ""
+        return []
+
+
+def tail(n=15):
+    """Human-readable log tail (progress marker lines hidden)."""
+    return "\n".join([l for l in _log_lines() if not l.startswith("@@progress")][-n:])
+
+
+def progress():
+    """Latest (stage, done, total) the job reported via pipeline.progress, or None."""
+    for line in reversed(_log_lines()):
+        if line.startswith("@@progress "):
+            parts = line.split(" ", 3)
+            try:
+                return parts[3] if len(parts) > 3 else "", int(parts[1]), int(parts[2])
+            except ValueError:
+                return None
+    return None
 
 
 def start(mode, repo, token):
