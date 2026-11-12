@@ -1081,8 +1081,8 @@ _OPS = [
     {"op": "universe", "title": "Symbol list", "trigger": "auto", "retry": "universe",
      "what": "NSE equity list from Angel One ∩ Upstox — adds new IPOs, drops delistings."},
     {"op": "prices", "title": "Prices", "trigger": "auto", "retry": "recover",
-     "what": "Daily OHLCV, full split-adjusted history, from Yahoo Finance (~90 s). Skipped on "
-             "days NSE didn't trade."},
+     "what": "Daily OHLCV, full split-adjusted history, from Yahoo Finance (~90 s). On a "
+             "holiday/weekend it simply re-fetches the last trading day."},
     {"op": "events", "title": "Corporate events", "trigger": "auto", "retry": "recover-events",
      "what": "Finds stocks with a new listing, split/bonus, demerger, results, or not scraped in "
              "120 days (NSE feeds + Yahoo splits). Only those get re-scraped next."},

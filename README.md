@@ -51,7 +51,7 @@ One job at a time; keep the app (and the computer) awake until it finishes — c
 kills a running job, and nothing is half-written (just press it again). Same from a terminal:
 ```bash
 .venv/bin/python run_daily.py --mode daily     # or recover | universe | recover-events | scrape | recover-sector | recover-financials | retag
-.venv/bin/python run_daily.py --mode daily --limit 200 --force   # quick smoke test
+.venv/bin/python run_daily.py --mode daily --limit 200   # quick smoke test
 ```
 
 ## Dashboard views (sidebar radio)

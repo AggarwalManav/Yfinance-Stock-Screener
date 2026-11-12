@@ -19,7 +19,6 @@ Modes:
   retag               re-apply screener classification to the snapshot (no network)
 
   --limit N           first N symbols (dev / smoke test), any mode
-  --force             daily: pull even if the market didn't trade today
 
 Writes data/run_report.json (last run) and data/ops_state.json (per-operation last status + log).
 Yahoo .info is no longer pulled: shares/EPS come from screener and refresh on events.
@@ -72,24 +71,6 @@ def _write_report(df, universe_syms, mode, duration_s, extra=None):
 def _universe(limit=None):
     syms = pd.read_csv(config.UNIVERSE_CSV)["symbol"].dropna().astype(str).tolist()
     return syms[:limit] if limit else syms
-
-
-def _market_traded_today(probe="RELIANCE"):
-    """Cheap market-open probe: pull one liquid symbol and compare its latest bar date to
-    today (IST). If the latest bar isn't today, NSE didn't trade today — a weekend, an
-    exchange holiday, or pre-open — so a full universe pull would only re-fetch the last
-    session's data we already hold. Returns (traded_today: bool, last_bar_date_iso | None).
-    On any uncertainty (probe failed / no data), returns (True, None) so we never *wrongly*
-    skip a real trading day — we'd rather do a redundant pull than miss a live one."""
-    try:
-        df = fetch.history([probe], period="5d").get(probe)
-        if df is None or df.empty:
-            return True, None                       # uncertain -> proceed
-        last = pd.Timestamp(df.index[-1]).date()
-        today = pd.Timestamp.now(tz="Asia/Kolkata").date()
-        return (last >= today), last.isoformat()
-    except Exception:
-        return True, None                           # uncertain -> proceed
 
 
 SCRAPE_PACE = 1.0   # s between screener requests — measured 2026-11-12: ~1 req/s is screener's
@@ -219,19 +200,6 @@ def main(mode="daily", limit=None, force=False):
     print(f"=== run_daily [{mode}]: {len(syms)} universe symbols ===", flush=True)
 
     ops.begin("prices")
-    if mode == "daily" and config.SNAPSHOT.exists() and not force:
-        traded, last = _market_traded_today()
-        if not traded:
-            existing = pd.read_parquet(config.SNAPSHOT)
-            day = pd.Timestamp.now(tz="Asia/Kolkata").strftime("%A")
-            msg = (f"Market closed today ({day}) — no new NSE session; kept the last trading "
-                   f"day ({last or 'last session'}).")
-            ops.end("prices", "skipped", msg)
-            _events_op(syms, {})       # events still worth checking (results get declared any day)
-            _write_report(existing, syms, mode, time.time() - t0,
-                          {"market_closed": True, "last_session": last, "summary": msg})
-            return done()
-
     if mode == "recover":
         if not config.SNAPSHOT.exists():
             print("[recover] no snapshot — running a full daily instead", flush=True)
@@ -286,7 +254,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=MODES, default="daily")
     ap.add_argument("--limit", type=int, default=None)
-    ap.add_argument("--force", action="store_true",
-                    help="daily: bypass the market-closed guard and pull even on weekends/holidays")
+    ap.add_argument("--force", action="store_true", help="(no-op; kept for old commands)")
     a = ap.parse_args()
     main(a.mode, a.limit, force=a.force)
