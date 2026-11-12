@@ -260,6 +260,12 @@ def load():
     return pd.read_parquet(config.SNAPSHOT) if config.SNAPSHOT.exists() else None
 
 
+@st.cache_data(ttl=300)
+def load_financials():
+    from pipeline import screener_sectors
+    return screener_sectors.load_financials()
+
+
 @st.cache_data(ttl=60)
 def load_report():
     """The producer's last-run tally (counts + missing symbols). Absent until the first
@@ -704,7 +710,7 @@ def render_detail(symbol):
             _rng("All-time high", row.get("high_all_calc"), row.get("high_all_date")),
             _rng("All-time low",  row.get("low_all_calc"),  row.get("low_all_date")),
         ]
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         st.caption(f"“Current vs” = how the current price (₹{cur:,.2f}) sits relative to each "
                    "level: positive = above (e.g. above a low), negative = below (e.g. below a high)."
                    if pd.notna(cur) else "")
@@ -753,6 +759,74 @@ def render_detail(symbol):
                 tgt = str(peer_df.iloc[rows[0]]["symbol"])
                 if tgt != symbol:
                     open_detail(tgt)
+
+    _earnings_section(symbol)
+
+
+def _earnings_section(symbol):
+    """Moneycontrol-style bars of past quarterly / annual EPS, Net Profit, Sales (screener.in)."""
+    import altair as alt
+    st.divider()
+    st.subheader("Earnings history")
+    fin = load_financials()
+    f = fin[fin["symbol"] == symbol] if not fin.empty else fin
+    if f.empty:
+        st.info("No earnings history for this stock yet — it fills in when the symbol is "
+                "scraped from screener.in (Data refresh → Earnings history → ↻ Retry).")
+        return
+    c1, c2 = st.columns([1, 2])
+    kind = c1.radio("Period", ["Quarterly", "Annual"], horizontal=True, key=f"ek_{symbol}")
+    metric = c2.radio("Metric", ["EPS (₹)", "Net Profit (₹ Cr)", "Sales (₹ Cr)"],
+                      horizontal=True, key=f"em_{symbol}")
+    col = {"EPS (₹)": "eps", "Net Profit (₹ Cr)": "net_profit", "Sales (₹ Cr)": "sales"}[metric]
+    d = f[f["kind"] == ("Q" if kind == "Quarterly" else "Y")].copy()
+    d["val"] = pd.to_numeric(d[col], errors="coerce")
+    ttm = d[d["period"].astype(str).str.upper() == "TTM"]
+    d = d[d["period"].astype(str).str.upper() != "TTM"]
+    d["_dt"] = pd.to_datetime(d["period"], format="%b %Y", errors="coerce")
+    d = d.dropna(subset=["_dt"]).sort_values("_dt")
+    if d["val"].notna().sum() == 0:
+        st.info(f"screener.in has no {metric} rows for this stock (e.g. banks report no Sales "
+                "line in some views).")
+        return
+    d["sign"] = d["val"].apply(lambda v: "neg" if pd.notna(v) and v < 0 else "pos")
+    order = d["period"].tolist()
+    chart = (alt.Chart(d).mark_bar()
+             .encode(x=alt.X("period:N", sort=order, title=None, axis=alt.Axis(labelAngle=-45)),
+                     y=alt.Y("val:Q", title=metric),
+                     color=alt.Color("sign:N", legend=None,
+                                     scale=alt.Scale(domain=["pos", "neg"],
+                                                     range=["#2e7d32", "#c62828"])),
+                     tooltip=[alt.Tooltip("period:N", title="Period"),
+                              alt.Tooltip("val:Q", title=metric, format=",.2f")])
+             .properties(height=280))
+    labels = chart.mark_text(dy=-8, fontSize=10).encode(
+        text=alt.Text("val:Q", format=",.1f"), color=alt.value("#888"))
+    st.altair_chart(chart + labels, width="stretch")
+
+    notes = []
+    if kind == "Quarterly" and col == "eps" and len(d) >= 5:
+        cur, yago = d["val"].iloc[-1], d["val"].iloc[-5]
+        if pd.notna(cur) and pd.notna(yago) and yago > 0:
+            notes.append(f"Latest quarter ({d['period'].iloc[-1]}) EPS **₹{cur:,.2f}** vs "
+                         f"₹{yago:,.2f} a year earlier ({d['period'].iloc[-5]}): "
+                         f"**{(cur / yago - 1) * 100:+.1f}% YoY**")
+    if not ttm.empty and pd.notna(pd.to_numeric(ttm[col], errors="coerce").iloc[0]):
+        notes.append(f"TTM {metric}: **{float(pd.to_numeric(ttm[col]).iloc[0]):,.2f}**")
+    if notes:
+        st.markdown(" · ".join(notes))
+    last5 = d.tail(5)
+    st.dataframe(pd.DataFrame({"Period": last5["period"].tolist(),
+                               "EPS (₹)": pd.to_numeric(last5["eps"], errors="coerce").tolist(),
+                               "Net Profit (₹ Cr)": pd.to_numeric(last5["net_profit"],
+                                                                  errors="coerce").tolist(),
+                               "Sales (₹ Cr)": pd.to_numeric(last5["sales"],
+                                                             errors="coerce").tolist()}),
+                 hide_index=True, width="stretch",
+                 column_config={k: st.column_config.NumberColumn(k, format="%,.2f")
+                                for k in ("EPS (₹)", "Net Profit (₹ Cr)", "Sales (₹ Cr)")})
+    st.caption(f"Last 5 {'quarters' if kind == 'Quarterly' else 'years'} · source screener.in "
+               "(consolidated where available) · refreshed when results are declared.")
 
 
 # ------------------------------------------------------------ pipeline (Screener)
@@ -1018,84 +1092,100 @@ def _report_summary(rep):
             st.write(", ".join(miss[:400]) + (" …" if len(miss) > 400 else ""))
 
 
-def _push_log(key, line):
-    st.session_state.setdefault(key, [])
-    ts = pd.Timestamp.now(tz="Asia/Kolkata").strftime("%H:%M:%S")
-    st.session_state[key].append(f"[{ts} IST] {line}")
-
-
-def _notif_box(key, label):
-    """A per-section message box that fills on button presses (and with each finished run's
-    result), plus a Clear button."""
-    log = st.session_state.get(key, [])
-    st.text_area(label, value=("\n".join(log) if log else "(no messages yet — press a button)"),
-                 height=130, disabled=True, key=f"ta_{key}")
-    if st.button("Clear messages", key=f"clr_{key}"):
-        st.session_state[key] = []
-        st.rerun()
-
-
-def _log_completed_run(rep):
-    """When a finished run's report first becomes visible, drop its result summary into the
-    matching section's box (once per report, keyed by timestamp)."""
-    if not rep or not rep.get("summary"):
-        return
-    ts = rep.get("generated_at_utc")
-    if st.session_state.get("last_report_ts") == ts:
-        return
-    st.session_state["last_report_ts"] = ts
-    target = _log_target(rep.get("mode"))
-    _push_log(target, "✅ Result — " + rep["summary"])
-
-
-def _log_target(mode):
-    """Which Data-refresh message box a run's result belongs in, by mode."""
-    if mode in ("scrape", "recover-sector"):
-        return "log_sector"
-    if mode in ("fundamentals", "recover-fund"):
-        return "log_fund"
-    return "log_price"
-
-
 _JOB_LABELS = {
-    "daily": "Refresh data", "recover": "Retry missing records",
-    "fundamentals": "Full shares / market-cap refresh", "recover-fund": "Retry missing market caps",
-    "scrape": "Full screener.in re-scrape", "recover-sector": "Retry missing screener records",
+    "daily": "Refresh data", "recover": "Retry missing prices", "universe": "Refresh symbol list",
+    "recover-events": "Re-check events now", "scrape": "Full screener.in re-scrape",
+    "recover-sector": "Retry missing/failed screener records",
+    "recover-financials": "Retry missing earnings", "retag": "Re-tag snapshot",
 }
-_JOB_ETA = {"daily": "~5–10 min", "recover": "~1–3 min", "fundamentals": "~15–20 min",
-            "recover-fund": "~2–5 min", "scrape": "~45–50 min", "recover-sector": "~2–10 min"}
+_JOB_ETA = {"daily": "~2–5 min + ~1 s per event re-scrape", "recover": "~1 min",
+            "universe": "~10 s", "recover-events": "~10 s + ~1 s per due symbol",
+            "scrape": "~45–60 min", "recover-sector": "~1 s per symbol",
+            "recover-financials": "~1 s per symbol", "retag": "~5 s"}
+
+# One card per pull operation. trigger: how it runs (nothing is a real cron — "auto" means it is
+# run as a step inside the 🔄 Refresh data button). run/retry: the run_daily.py modes behind the
+# card's two buttons.
+_OPS = [
+    {"op": "prices", "title": "Prices (OHLCV)", "trigger": "manual",
+     "what": "Daily open/high/low/close/volume for every symbol, full history (split/bonus "
+             "adjusted) — momentum, volume, 52-week & all-time high/low. Source: **Yahoo Finance** "
+             "(`yf.download`, threaded, 500 symbols/batch, ~90 s for the universe). Skipped on "
+             "days NSE didn't trade.",
+     "run": "daily", "retry": "recover",
+     "retry_help": "Re-pull ONLY the symbols missing from the last snapshot."},
+    {"op": "universe", "title": "Symbol list (new listings / delistings)", "trigger": "auto",
+     "what": "NSE equity symbol list = Angel One ∩ Upstox instrument files. New IPOs come in, "
+             "delisted symbols drop out. One request each.",
+     "run": "universe", "retry": "universe",
+     "retry_help": "Single request — retry simply re-runs it."},
+    {"op": "events", "title": "Corporate events check", "trigger": "auto",
+     "what": "Finds which symbols need a screener.in re-scrape: **new listing**, **split / bonus / "
+             "consolidation** (NSE corporate-actions feed ∪ Yahoo split column), **demerger** "
+             "(NSE), **quarterly results declared** (NSE board meetings → re-scrape from the next "
+             "day, retried up to 7 days until screener shows the new quarter) and a **120-day "
+             "stale** safety net (≤60/day). Backtest on 18 months: 168/172 NSE events caught (the "
+             "4 misses are preference-share bonuses that don't change equity).",
+     "run": "recover-events", "retry": "recover-events",
+     "retry_help": "Re-check the NSE feeds now (e.g. NSE was unreachable) and re-scrape what's due."},
+    {"op": "scrape", "title": "screener.in scrape (sector · shares · EPS)", "trigger": "auto+manual",
+     "what": "Sector/industry taxonomy, shares (→ market cap = price × shares) and the EPS behind "
+             "P/E. **Auto:** the daily pull re-scrapes only the event-due symbols. **Manual:** "
+             "full re-scrape of everything (~45–60 min — screener allows ~1 request/s per IP; "
+             "parallel requests get rate-limited, so it can't be sped up).",
+     "run": "scrape", "retry": "recover-sector",
+     "retry_help": "Re-scrape ONLY symbols screener is missing / incomplete for, or that failed "
+                   "last time."},
+    {"op": "earnings", "title": "Earnings history (quarterly / annual)", "trigger": "auto",
+     "what": "Sales, Net Profit, EPS — last 13 quarters + ~12 years + TTM, shown on each stock's "
+             "page. Parsed from the **same screener.in page** as the scrape above (no extra "
+             "requests), so it refreshes whenever a symbol is re-scraped.",
+     "run": "scrape", "retry": "recover-financials",
+     "retry_help": "Re-scrape ONLY symbols with no earnings history yet."},
+]
+_TRIGGER_BADGE = {
+    "manual": "🔘 **Manual** — button only",
+    "auto": "⏱ **Auto** — runs inside 🔄 Refresh data (no cron; also has its own buttons)",
+    "auto+manual": "⏱ **Auto** (event-due symbols, inside 🔄 Refresh data) + 🔘 **Manual** full run",
+}
+_STATUS_ICON = {"ok": "✅", "partial": "⚠️", "failed": "❌", "skipped": "⏭️"}
+
+
+def _load_ops():
+    try:
+        return json.loads(config.OPS_STATE.read_text()) if config.OPS_STATE.exists() else {}
+    except Exception:
+        return {}
+
+
+def _ist(ts):
+    t = pd.to_datetime(ts, errors="coerce", utc=True)
+    return "—" if pd.isna(t) else t.tz_convert("Asia/Kolkata").strftime("%d %b %Y %H:%M IST")
 
 
 @st.fragment(run_every=5)
 def _job_status():
-    """Live job panel — re-renders itself every 5 s without rerunning the page."""
+    """Overall job banner — re-renders itself every 5 s without rerunning the page."""
     s = jobs.state()
     if s["status"] == "idle":
-        st.caption("No job has run since the app last started.")
+        st.caption("No job has run since the app last started. Each card below shows its last "
+                   "saved result.")
         return
     label = _JOB_LABELS.get(s["mode"], s["mode"])
-    t_end = s["ended"] or time.time()
-    mins = (t_end - s["started"]) / 60
-    mem = (f" · RAM {s['rss_mb']} MB now / {s['peak_rss_mb']} MB peak"
-           if s["status"] == "running" and s["rss_mb"] else
-           (f" · peak RAM {s['peak_rss_mb']} MB" if s["peak_rss_mb"] else ""))
+    mins = ((s["ended"] or time.time()) - s["started"]) / 60
     if s["status"] == "running":
-        pr = jobs.progress()
-        if pr and pr[2] > 0:
-            stage, done, total = pr
-            st.progress(min(1.0, done / total),
-                        text=f"**{stage}**: {done:,}/{total:,} ({done / total:.0%})")
-        else:
-            st.progress(0.0, text="Starting…")
-        st.info(f"⏳ **{label}** running — {mins:.1f} min so far"
-                f" (usually {_JOB_ETA.get(s['mode'], '?')}){mem}. You can close this tab; keep "
-                "the app (and the computer) running until it finishes.")
+        cur = jobs.current_op()
+        st.info(f"⏳ **{label}** running — {mins:.1f} min so far (usually "
+                f"{_JOB_ETA.get(s['mode'], '?')})"
+                + (f" · now on **{next((o['title'] for o in _OPS if o['op'] == cur), cur)}**"
+                   if cur else "")
+                + ". You can close this tab; keep the app (and the computer) running.")
     elif s["status"] == "done":
-        st.success(f"✅ **{label}** finished in {mins:.1f} min{mem}. {s['message']}")
+        st.success(f"✅ **{label}** finished in {mins:.1f} min. {s['message']}")
     else:
-        st.error(f"❌ **{label}** failed after {mins:.1f} min{mem}. {s['message']}")
-    with st.expander("Log tail", expanded=(s["status"] == "failed")):
-        st.code(jobs.tail(20) or "(empty)", language=None)
+        st.error(f"❌ **{label}** failed after {mins:.1f} min. {s['message']}")
+        with st.expander("Job log tail", expanded=True):
+            st.code(jobs.tail(25) or "(empty)", language=None)
     if s["status"] != "running" and st.session_state.get("_job_was_running"):
         st.session_state["_job_was_running"] = False
         st.cache_data.clear()   # pick up the freshly written snapshot + report
@@ -1104,87 +1194,114 @@ def _job_status():
         st.session_state["_job_was_running"] = True
 
 
+@st.fragment(run_every=5)
+def _op_live(op):
+    """This card's progress bar (% done) + log box. Live while its step runs; otherwise the last
+    run's final state (from the current job or logs/last_<op>.log)."""
+    src, pr, tail = jobs.op_view(op)
+    running = jobs.state()["status"] == "running"
+    if src is None:
+        st.progress(0.0, text="Not run yet (since this version).")
+    elif pr and pr[2] > 0:
+        stage, done, total = pr
+        frac = min(1.0, done / total)
+        st.progress(frac, text=(("🔴 LIVE · " if src == "live" else "") +
+                                f"{stage}: {done:,}/{total:,} ({frac:.0%})"))
+    else:
+        st.progress(0.0 if src == "live" else 1.0,
+                    text=("🔴 LIVE · starting…" if src == "live" else "Finished (no counter)"))
+    if running and src != "live" and src is not None:
+        st.caption("Showing the previous result — this step isn't the one running right now.")
+    st.code(tail or "(log empty)", language=None, height=170)
+
+
+def _op_card(o, ops_state, rep, df, off):
+    with st.container(border=True):
+        h1, h2 = st.columns([3, 2])
+        h1.markdown(f"#### {o['title']}")
+        h2.markdown(_TRIGGER_BADGE[o["trigger"]])
+        st.caption(o["what"])
+        last = ops_state.get(o["op"]) or {}
+        if last:
+            st.markdown(f"**Last run:** {_STATUS_ICON.get(last.get('status'), '')} "
+                        f"{_ist(last.get('ended_utc'))} — {last.get('summary', '')}")
+        else:
+            st.markdown("**Last run:** — (no run recorded yet)")
+        cov = _op_coverage(o["op"], last, rep, df)
+        if cov:
+            st.caption("Coverage now: " + cov)
+        if o["op"] == "events" and last.get("due"):
+            with st.expander(f"Symbols due at the last check ({len(last['due'])}) — and why"):
+                st.dataframe(pd.DataFrame([{"symbol": k, "reason": "; ".join(v)}
+                                           for k, v in last["due"].items()]),
+                             hide_index=True, width="stretch", height=260)
+        _op_live(o["op"])
+        b1, b2 = st.columns(2)
+        clicked = None
+        if b1.button(f"▶ {_JOB_LABELS[o['run']]}", key=f"run_{o['op']}", width="stretch",
+                     disabled=off, help=f"Runs `--mode {o['run']}` ({_JOB_ETA[o['run']]})."):
+            clicked = o["run"]
+        if b2.button(f"↻ {_JOB_LABELS[o['retry']]}", key=f"retry_{o['op']}",
+                     width="stretch", disabled=off, help=o["retry_help"]):
+            clicked = o["retry"]
+        if clicked:
+            ok, m = jobs.start(clicked)
+            (st.toast if ok else st.error)(("▶️ " if ok else "❌ ") + m)
+            st.rerun()
+
+
+def _op_coverage(op, last, rep, df):
+    if df is None or df.empty:
+        return ""
+    n = len(df)
+    num = lambda c: int(pd.to_numeric(df.get(c), errors="coerce").notna().sum()) \
+        if c in df.columns else 0
+    if op == "prices":
+        u = (rep or {}).get("universe", n)
+        u = (u.get("total", n) if isinstance(u, dict) else u) or n
+        return (f"OHLCV {n:,}/{u:,} symbols · data as of {_asof(df)} · full 52-week history "
+                f"{int(df['full_history'].sum()) if 'full_history' in df.columns else 0:,}")
+    if op == "universe":
+        return f"{last.get('total') or (rep or {}).get('universe', '—')} symbols in the list"
+    if op == "events":
+        return ("NSE feed ✅ reachable" if last.get("nse_ok") else
+                "NSE feed ❌ unreachable at last check — Yahoo splits + new + stale used")\
+            if last else ""
+    if op == "scrape":
+        sec = int((df["sector"] != "Unknown").sum()) if "sector" in df.columns else 0
+        return (f"sector {sec:,}/{n:,} · market cap {num('market_cap_cr'):,}/{n:,} · "
+                f"P/E {num('pe_ratio'):,}/{n:,} (loss-makers have no P/E)")
+    if op == "earnings":
+        fin = load_financials()
+        k = int(df["symbol"].isin(set(fin["symbol"])).sum()) if not fin.empty else 0
+        return f"earnings history for {k:,}/{n:,} symbols"
+    return ""
+
+
 def page_refresh():
     st.title("Data refresh")
-    rep = load_report()
+    rep, df = load_report(), load()
 
     with st.expander("ℹ️ How the data refreshes"):
         st.markdown(
-            "All refreshes are **manual buttons** and run **on this computer**, writing straight "
-            "into the `data/` folder. Nothing runs on a schedule and nothing goes to any cloud "
-            "service — the only network calls are the public data sources (Yahoo Finance, "
-            "screener.in, the Angel One / Upstox symbol lists).\n"
-            "- **Refresh data** → latest OHLCV for the whole universe (momentum, 52-week and "
-            "all-time high/low), universe refresh (new IPOs in, delistings out), screener.in sector "
-            "for brand-new listings, and shares for symbols whose cache is older than 7 days. ~5–10 min.\n"
-            "- **Retry missing records** → re-pulls only the symbols with no OHLCV in the last snapshot.\n"
-            "- **Full shares / market-cap refresh** → Yahoo `.info` for the whole universe (~15–20 "
-            "min). Shares only change on corporate actions, so **about once a week** is plenty.\n"
-            "- **Retry missing market caps** → re-pulls `.info` for only the symbols missing it.\n"
-            "- **Full screener.in re-scrape** → sector / industry, the microcap market-cap fallback "
-            "**and the EPS behind P/E** (~45–50 min). EPS moves at earnings, so run it **about "
-            "monthly**. P/E stays price-fresh daily either way.\n"
-            "- **Retry missing screener records** → re-scrapes only the symbols with no sector / "
-            "market cap / P/E yet.\n\n"
-            "Only **one job runs at a time**. Stopping the app while a job runs kills it; just "
-            "press the button again.")
+            "Everything runs **on this computer** and writes into `data/`. There is **no "
+            "cron / schedule**: you press **🔄 Refresh data** (Prices card) once a trading day, and "
+            "it runs the ⏱ *auto* steps in order: symbol list → prices → events check → re-scrape "
+            "of only the event-due symbols → earnings. Shares and EPS only change on events "
+            "(listing, split/bonus, demerger, results), so screener.in is no longer re-scraped "
+            "on a timer, and Yahoo `.info` is no longer pulled at all (market cap = price × "
+            "screener shares).\n\n"
+            "Every card has its own progress bar and log, a **▶ Run** button and a separate "
+            "**↻ Retry** for what failed/missed. Only **one job runs at a time** (buttons grey out "
+            "meanwhile). Stopping the app kills a running job; just press the button again — "
+            "scrapes resume where they left off.")
 
     st.subheader("Job status")
     _job_status()
-    _log_completed_run(rep)   # drop each finished run's result into the right box, once
-
-    busy = jobs.state()["status"] == "running"
-    off = busy
-
-    def _fire(mode):
-        ok, m = jobs.start(mode)
-        label = _JOB_LABELS[mode]
-        _push_log(_log_target(mode), (f"▶️ {label} started ({_JOB_ETA[mode]}). " if ok
-                                      else f"❌ {label} not started. ") + m)
-        st.rerun()
-
-    def _btn(col, mode, icon, help_, disabled=False):
-        if col.button(f"{icon} {_JOB_LABELS[mode]}", width="stretch",
-                      disabled=off or disabled, help=help_, key=f"job_{mode}"):
-            _fire(mode)
-
-    st.divider()
-    st.subheader("Price data (OHLCV)")
-    b1, b2 = st.columns(2)
-    _btn(b1, "daily", "🔄", "Latest OHLCV for the whole universe + universe refresh + new-listing "
-                           "sectors + shares older than 7 days.")
-    _btn(b2, "recover", "♻️", "Re-pull ONLY the symbols missing from the last snapshot.")
-    _notif_box("log_price", "Price-data messages")
-
-    st.divider()
-    st.subheader("Fundamentals (market cap · shares)")
-    u_f = rep.get("universe", 0) if rep else 0
-    u_f = (u_f.get("total", 0) if isinstance(u_f, dict) else u_f) or 0
-    mc_missing = max(0, u_f - rep.get("market_cap_present", 0)) if rep else 0
-    st.caption("Shares and market cap are **Yahoo-first, with a screener.in fallback** (Yahoo has "
-               "no fundamentals for a chunk of NSE microcaps; for those the cap is screener's "
-               "implied shares × today's price, `shares_source=screener`). Run the full refresh "
-               "about weekly.")
-    if mc_missing:
-        st.warning(f"⚠️ {mc_missing} symbol(s) currently have no market cap.")
-    f1, f2 = st.columns(2)
-    _btn(f1, "fundamentals", "🗓️", "Full Yahoo .info re-pull for every symbol (~15–20 min).")
-    _btn(f2, "recover-fund", "♻️", "Re-pull .info for ONLY the symbols missing shares/market cap "
-                                  "(bypasses the 7-day cache).", disabled=not mc_missing)
-    _notif_box("log_fund", "Fundamentals messages")
-
-    st.divider()
-    st.subheader("Sector · P/E (screener.in)")
-    sec_missing = max(0, u_f - rep.get("sector_present", 0)) if rep else 0
-    st.caption("**P/E = today's price ÷ stored EPS**: the price half is fresh on every daily pull, "
-               "while EPS only moves at earnings. Run the full re-scrape about monthly.")
-    if sec_missing:
-        st.warning(f"⚠️ {sec_missing} symbol(s) have no screener classification yet.")
-    s1, s2 = st.columns(2)
-    _btn(s1, "scrape", "🗓️", "Full screener.in re-scrape of every symbol (~45–50 min), then "
-                            "retag the snapshot.")
-    _btn(s2, "recover-sector", "♻️", "Re-scrape ONLY symbols screener is missing/incomplete for.")
-    _notif_box("log_sector", "Sector / P/E messages")
+    off = jobs.state()["status"] == "running"
+    ops_state = _load_ops()
+    for o in _OPS:
+        _op_card(o, ops_state, rep, df, off)
 
     st.divider()
     st.subheader("Last run — coverage")

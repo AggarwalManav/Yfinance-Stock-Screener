@@ -29,14 +29,18 @@ def _chunks(seq, n):
         yield seq[i:i + n]
 
 
-def _download_batch(tickers, period):
+LAST_SPLITS = {}   # {symbol: [iso dates]} of Yahoo "Stock Splits" (splits AND bonuses) seen by history()
+SPLIT_LOOKBACK_DAYS = 30
+
+
+def _download_batch(tickers, period, threads=True):
     """One yf.download for a small batch, retrying on rate-limit with exponential
     backoff. threads=False keeps concurrency low so Yahoo doesn't throttle us."""
     delay = config.BACKOFF_BASE
     for attempt in range(config.MAX_RETRIES + 1):
         try:
             return yf.download(tickers, period=period, auto_adjust=True, progress=False,
-                               threads=False, group_by="ticker")
+                               threads=threads, group_by="ticker", actions=True)
         except YFRateLimitError:
             if attempt == config.MAX_RETRIES:
                 raise
@@ -74,14 +78,20 @@ def history(symbols, period=None):
     period = period or config.HISTORY_PERIOD
     out = {}
 
+    LAST_SPLITS.clear()
+    cutoff = pd.Timestamp.now() - pd.Timedelta(days=SPLIT_LOOKBACK_DAYS)
+
     def _run_batches(syms, tag):
-        batches = list(_chunks(syms, config.HISTORY_BATCH))
+        # main pass: threaded big batches (~90 s for the universe). Retry pass: unthreaded small
+        # batches — Yahoo silently drops 0-4 random symbols per threaded run; this recovers them.
+        bsize = config.HISTORY_BATCH if tag == "main" else 50
+        batches = list(_chunks(syms, bsize))
         stage = "Price history" if tag == "main" else "Price history (retrying missing)"
         progress.report(stage, 0, len(syms))
         for bi, batch in enumerate(batches, 1):
             tickers = [to_yf(s) for s in batch]
             try:
-                raw = _download_batch(tickers, period)
+                raw = _download_batch(tickers, period, threads=(tag == "main"))
             except YFRateLimitError:
                 print(f"[hist:{tag}] batch {bi}/{len(batches)} gave up (rate-limited)")
                 raw = None
@@ -96,7 +106,13 @@ def history(symbols, period=None):
                     if df is not None and not df.empty and "Close" in df:
                         df = df.rename(columns=str.lower)
                         out[s] = df[["open", "high", "low", "close", "volume"]].dropna(subset=["close"])
-            progress.report(stage, min(bi * config.HISTORY_BATCH, len(syms)), len(syms))
+                        if "stock splits" in df:
+                            sp = df["stock splits"].fillna(0)
+                            idx = sp.index.tz_localize(None) if sp.index.tz is not None else sp.index
+                            hits = [d.date().isoformat() for d, v in zip(idx, sp) if v and d >= cutoff]
+                            if hits:
+                                LAST_SPLITS[s] = hits
+            progress.report(stage, min(bi * bsize, len(syms)), len(syms))
             if bi % 5 == 0 or bi == len(batches):
                 print(f"[hist:{tag}] batch {bi}/{len(batches)} · {len(out)} symbols so far", flush=True)
             time.sleep(config.BATCH_SLEEP)
@@ -144,6 +160,16 @@ def _fund_one(symbol: str) -> dict:
 
 
 FUND_BLOCK_ABORT = 30   # this many empty .info answers in a row with zero successes = blocked
+
+
+def cached_fundamentals(symbols):
+    """Last cached Yahoo .info rows — NO network. Yahoo .info is no longer pulled (screener gives
+    shares/EPS, refreshed on events); this old cache is only a fallback for the rare symbol
+    screener has no shares for."""
+    cols = ["symbol", "fetched_at", "market_cap_raw", "shares_out", "sector", "industry",
+            "high_52w_info", "low_52w_info"]
+    cache = pd.read_parquet(config.FUND_CACHE) if config.FUND_CACHE.exists() else pd.DataFrame(columns=cols)
+    return cache[cache["symbol"].isin(symbols)].reset_index(drop=True)
 
 
 def fundamentals(symbols, ttl_days=None, sleep=0.3, log_every=200):

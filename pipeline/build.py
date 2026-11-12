@@ -181,17 +181,17 @@ def apply_sticky_listing(df: pd.DataFrame, prior: pd.DataFrame) -> pd.DataFrame:
 
 
 def _fill_screener_mcap(df: pd.DataFrame) -> pd.DataFrame:
-    """Fallback market cap for symbols Yahoo .info has no shares/marketCap for (a large chunk of
-    the NSE microcap universe). screener.in carries a market cap for them; we stored an implied
-    share count (cap / scrape-time price) in the local map, so here we recompute a DAILY-FRESH
-    cap = today's price × those shares — identical formula to the Yahoo-shares path. Only fills
-    where Yahoo left market_cap_cr NaN; idempotent, so safe inside _cross_section."""
+    """Market cap = today's price × screener.in shares, for EVERY symbol screener has shares for.
+    screener is the shares source (re-scraped on new listing / split / bonus / demerger / results —
+    see pipeline/events.py); we store an implied share count (cap / scrape-time price) so the cap
+    stays daily-fresh. Yahoo .info shares (old cache, no longer pulled) are only a fallback for the
+    rare symbol screener has no shares for. Idempotent, so safe inside _cross_section."""
     scr = _screener_classification()
     if scr is None or "scr_shares" not in scr.columns:
         return df
     df = df.copy()
     scr_sh = pd.to_numeric(df["symbol"].map(scr["scr_shares"]), errors="coerce")
-    need = pd.to_numeric(df["market_cap_cr"], errors="coerce").isna() & scr_sh.notna()
+    need = scr_sh.notna()
     if not need.any():
         return df
     mc = (pd.to_numeric(df["price"], errors="coerce") * scr_sh / 1e7).round(2)

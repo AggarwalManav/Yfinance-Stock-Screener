@@ -1,20 +1,28 @@
-"""Daily producer: pull Yahoo data for the NSE universe and write daily_snapshot.parquet.
+"""Producer: pull public data for the NSE universe into data/. One job at a time (dashboard/jobs.py).
 
-Modes (matches the dashboard's Data-refresh tab):
-  python run_daily.py --mode daily         # OHLCV pull for the whole universe (fundamentals
-                                           #   reused from cache within TTL) -> rebuild snapshot
-  python run_daily.py --mode recover       # re-pull ONLY the symbols missing from the last
-                                           #   snapshot, splice them in, recompute ranks
-  python run_daily.py --mode fundamentals  # force a full fundamentals re-pull (ignore TTL)
-  python run_daily.py --mode scrape        # FULL screener.in re-scrape (sector + implied EPS/
-                                           #   shares) -> retag snapshot; the monthly EPS refresh
-  python run_daily.py --mode recover-sector # re-scrape ONLY symbols screener is missing/incomplete
-                                           #   for -> retag (the dashboard's retry-missing button)
+Operations (each is a card on the dashboard's Data-refresh page, with its own progress + log):
+  prices    Yahoo OHLCV for the whole universe (~2 min)                     manual: --mode daily
+  universe  NSE symbol list (Angel One ∩ Upstox)                            auto inside daily
+  events    corporate events (NSE feed + Yahoo splits) -> screener re-scrape of ONLY the
+            symbols with a new listing / split / bonus / demerger / results    auto inside daily
+  scrape    FULL screener.in re-scrape (sector, shares, EPS, earnings) ~45 min  manual only
+  earnings  quarterly/annual Sales, Net Profit, EPS (same screener page)    comes with every scrape
 
-  python run_daily.py --limit 200          # first N symbols (dev / smoke test), any mode
+Modes:
+  daily               universe -> prices -> events -> event re-scrape -> build snapshot
+  recover             re-pull prices ONLY for symbols missing from the snapshot
+  universe            refresh the symbol list only
+  recover-events      re-run the events check now (e.g. NSE was down) + re-scrape what's due
+  scrape              full screener re-scrape of every symbol -> retag
+  recover-sector      re-scrape ONLY symbols screener is missing / incomplete / failed for -> retag
+  recover-financials  re-scrape ONLY symbols with no earnings history yet -> retag
+  retag               re-apply screener classification to the snapshot (no network)
 
-Every run writes data/run_report.json (counts + missing symbols) so the dashboard can show
-how much of the universe came through. Runs anywhere with internet (no India IP) — the point.
+  --limit N           first N symbols (dev / smoke test), any mode
+  --force             daily: pull even if the market didn't trade today
+
+Writes data/run_report.json (last run) and data/ops_state.json (per-operation last status + log).
+Yahoo .info is no longer pulled: shares/EPS come from screener and refresh on events.
 """
 import argparse
 import json
@@ -24,26 +32,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 import config
-from pipeline import fetch, build, universe, screener_sectors
-
-
-def _scrape_missing_sectors(syms):
-    """Scrape screener.in for ONLY the symbols not yet in the local classification map
-    (new listings). On a normal day that's zero; an IPO day is a handful — seconds. Best-effort:
-    screener being unreachable just leaves those symbols 'Unknown' until next
-    run, never fails the pull. Returns (n_scraped, n_classified)."""
-    try:
-        have = set(screener_sectors._load_existing())
-        missing = [s for s in syms if s not in have]
-        if not missing:
-            print("[sectors] all symbols already classified — nothing to scrape", flush=True)
-            return 0, 0
-        print(f"[sectors] scraping {len(missing)} new/missing symbol(s) from screener.in", flush=True)
-        summary = screener_sectors.refresh(missing)
-        return summary.get("fetched", 0), summary.get("classified", 0)
-    except Exception as e:
-        print(f"[sectors] scrape skipped ({type(e).__name__}: {str(e)[:60]})", flush=True)
-        return 0, 0
+from pipeline import fetch, build, universe, screener_sectors, events, ops
 
 
 def _write_report(df, universe_syms, mode, duration_s, extra=None):
@@ -103,187 +92,200 @@ def _market_traded_today(probe="RELIANCE"):
         return True, None                           # uncertain -> proceed
 
 
+SCRAPE_PACE = 1.0   # s between screener requests — measured 2026-11-12: ~1 req/s is screener's
+                    # sustained per-IP limit (1.45/s 429'd after 94 pages); parallel workers 429 sooner
+
+
+def _retag_snapshot():
+    df = build.retag(pd.read_parquet(config.SNAPSHOT))
+    df.to_parquet(config.SNAPSHOT, index=False)
+    return df
+
+
+def _coverage(df):
+    num = lambda c: int(pd.to_numeric(df.get(c), errors="coerce").notna().sum())
+    fin = screener_sectors.load_financials()
+    have_fin = set(fin["symbol"]) if not fin.empty else set()
+    return {"pe": num("pe_ratio"), "mcap": num("market_cap_cr"),
+            "sector": int((df["sector"] != "Unknown").sum()) if "sector" in df.columns else 0,
+            "earnings": int(df["symbol"].isin(have_fin).sum()), "n": len(df)}
+
+
+def _scrape_op(syms, kind, force=True):
+    """Run a screener re-scrape for `syms`, record both the 'scrape' and 'earnings' cards."""
+    ops.begin("scrape")
+    if not syms:
+        ops.end("scrape", "ok", f"{kind}: nothing to re-scrape.", fetched=0, failed=[])
+        return {"fetched": 0, "failed": []}
+    s = screener_sectors.refresh(syms, pace=SCRAPE_PACE, force=force,
+                                 stage=f"screener.in re-scrape ({kind})")
+    failed = s.get("failed", [])
+    ops.end("scrape", "partial" if failed else "ok",
+            f"{kind}: re-scraped {s['fetched']} symbol(s), {len(failed)} failed"
+            + (f" ({', '.join(failed[:10])}{' …' if len(failed) > 10 else ''})" if failed else "")
+            + ".", fetched=s["fetched"], failed=failed)
+    return s
+
+
+def _earnings_op(df, fetched):
+    ops.begin("earnings")
+    c = _coverage(df)
+    missing = [s for s in df["symbol"] if s not in set(screener_sectors.load_financials()["symbol"])]
+    ops.end("earnings", "ok" if not missing else "partial",
+            f"Earnings history for {c['earnings']}/{c['n']} symbols "
+            f"({fetched} updated this run).", missing=missing[:400], n_missing=len(missing))
+
+
+def _events_op(syms, yahoo_splits):
+    """Check corporate events -> re-scrape only what's due. Returns (due, info)."""
+    ops.begin("events")
+    events.stage(0, 1)
+    rows = screener_sectors._load_existing()
+    due, info = events.due_for_rescrape(syms, rows, yahoo_splits)
+    events.stage(1, 1)
+    by = {}
+    for why in (w.split(" ")[0] for ws in due.values() for w in ws):
+        by[why] = by.get(why, 0) + 1
+    note = "" if info["nse_ok"] else (f" NSE feed unreachable ({info['nse_error']}) — used Yahoo "
+                                      "splits + new + stale only; press Retry to re-check NSE.")
+    ops.end("events", "ok" if info["nse_ok"] else "partial",
+            f"{len(due)} symbol(s) due for re-scrape "
+            f"({', '.join(f'{k} {v}' for k, v in sorted(by.items())) or 'no events'}).{note}",
+            due={s: w for s, w in sorted(due.items())}, **info)
+    return due, info
+
+
 def main(mode="daily", limit=None, force=False):
     t0 = time.time()
-    uni_info = None
+    done = lambda: print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
+
+    if mode == "universe":
+        ops.begin("universe")
+        u = universe.refresh_universe()
+        ops.end("universe", "ok" if u.get("written") or "unchanged" in u["note"] else "partial",
+                u["note"], total=u.get("total"), added=u.get("added", [])[:50],
+                removed=u.get("removed", [])[:50])
+        return done()
 
     if mode == "retag":
-        # Re-apply sector/industry classification from the local screener.in map. No Yahoo
-        # pull — classification is static and price-independent, so this works any day.
         if not config.SNAPSHOT.exists():
-            print("[retag] no snapshot to retag — run a daily first", flush=True)
-            return
-        df = build.retag(pd.read_parquet(config.SNAPSHOT))
-        df.to_parquet(config.SNAPSHOT, index=False)
-        scr_n = int((df.get("scr_sector", pd.Series(dtype=str)).astype(str).str.len() > 0).sum())
-        extra = {"added_type": "classification",
-                 "summary": (f"Re-tagged sector/industry from screener.in — {scr_n}/{len(df)} "
-                             f"symbols now carry a screener classification.")}
-        print(f"[retag] {extra['summary']}", flush=True)
-        _write_report(df, df["symbol"].tolist(), mode, time.time() - t0, extra)
-        print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
-        return
+            print("[retag] no snapshot to retag — run a daily first", flush=True); return
+        df = _retag_snapshot()
+        _write_report(df, df["symbol"].tolist(), mode, time.time() - t0,
+                      {"summary": f"Re-tagged from the local screener map ({len(df)} rows)."})
+        return done()
 
-    if mode in ("scrape", "recover-sector"):
-        # Screener.in re-scrape — the source of the sector/industry map, the implied share count
-        # (market-cap fallback) AND the implied EPS (P/E). Price-independent, so it just rewrites
-        # screener_sectors.csv then RETAGS the existing snapshot in place (no Yahoo pull) so P/E +
-        # screener market cap pick up the fresh numbers.
-        #   scrape          = FULL --force re-fetch of every symbol (the monthly EPS/shares refresh;
-        #                     EPS moves each earnings season, so the stored value must be re-pulled).
-        #   recover-sector  = retry-missing — re-fetch only symbols screener is missing/incomplete
-        #                     for (refresh()'s own todo logic: unseen OR no market cap OR no P/E col).
+    if mode in ("scrape", "recover-sector", "recover-financials", "recover-events"):
         if not config.SNAPSHOT.exists():
-            print(f"[{mode}] no snapshot to retag — run a daily first", flush=True)
-            return
+            print(f"[{mode}] no snapshot — run a daily first", flush=True); return
         syms = _universe(limit)
-        full = (mode == "scrape")
-        summary = screener_sectors.refresh(syms, force=full)
-        df = build.retag(pd.read_parquet(config.SNAPSHOT))
-        df.to_parquet(config.SNAPSHOT, index=False)
-        pe_n = int(pd.to_numeric(df.get("pe_ratio"), errors="coerce").notna().sum())
-        mc_n = int(pd.to_numeric(df.get("market_cap_cr"), errors="coerce").notna().sum())
-        sec_n = int((df["sector"] != "Unknown").sum()) if "sector" in df.columns else 0
-        kind = "Full monthly" if full else "Retry-missing"
-        extra = {"added_type": "sector", "refetched": summary.get("fetched", 0),
-                 "summary": (f"{kind} screener re-scrape — re-fetched {summary.get('fetched', 0)} "
-                             f"symbol(s) ({summary.get('err', 0)} err). Now: sector {sec_n}/{len(df)}, "
-                             f"P/E {pe_n}/{len(df)}, market cap {mc_n}/{len(df)}.")}
-        print(f"[{mode}] {extra['summary']}", flush=True)
-        _write_report(df, syms, mode, time.time() - t0, extra)
-        print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
-        return
+        if mode == "scrape":
+            todo, kind = syms, "full"
+        elif mode == "recover-sector":
+            rows = screener_sectors._load_existing()
+            prev_failed = set((ops.load().get("scrape") or {}).get("failed", []))
+            todo = [s for s in syms if s not in rows or s in prev_failed
+                    or not str(rows[s].get("scr_market_cap_cr", "")).strip()
+                    or not str(rows[s].get("sector", "")).strip()]
+            kind = "retry missing/failed"
+        elif mode == "recover-financials":
+            have = set(screener_sectors.load_financials()["symbol"])
+            todo, kind = [s for s in syms if s not in have], "retry missing earnings"
+        else:
+            due, _ = _events_op(syms, {})
+            todo, kind = list(due), "events"
+        s = _scrape_op(todo, kind)
+        df = _retag_snapshot()
+        _earnings_op(df, s["fetched"])
+        c = _coverage(df)
+        _write_report(df, syms, mode, time.time() - t0, {
+            "refetched": s["fetched"],
+            "summary": (f"Screener re-scrape ({kind}): {s['fetched']} fetched, "
+                        f"{len(s['failed'])} failed. Now P/E {c['pe']}/{c['n']}, market cap "
+                        f"{c['mcap']}/{c['n']}, sector {c['sector']}/{c['n']}, earnings "
+                        f"{c['earnings']}/{c['n']}.")})
+        return done()
 
+    # ---------------- daily / recover: prices ----------------
+    uni_info = None
     if mode == "daily":
-        # keep the universe current (IPOs in / delistings out) before pulling — best-effort.
+        ops.begin("universe")
         uni_info = universe.refresh_universe()
-        print(f"[universe] {uni_info['note']}", flush=True)
+        ops.end("universe", "ok" if (uni_info.get("written") or uni_info.get("total")) else "partial",
+                uni_info["note"], total=uni_info.get("total"),
+                added=uni_info.get("added", [])[:50], removed=uni_info.get("removed", [])[:50])
     syms = _universe(limit)
     print(f"=== run_daily [{mode}]: {len(syms)} universe symbols ===", flush=True)
 
-    # Market-closed guard (daily only): on weekends / NSE holidays / pre-open, Yahoo just
-    # returns the last session's bars. Don't re-pull the whole universe for data we already
-    # have — report "market closed" and leave the existing snapshot untouched.
+    ops.begin("prices")
     if mode == "daily" and config.SNAPSHOT.exists() and not force:
         traded, last = _market_traded_today()
         if not traded:
             existing = pd.read_parquet(config.SNAPSHOT)
             day = pd.Timestamp.now(tz="Asia/Kolkata").strftime("%A")
-            extra = {"added_type": "none", "market_closed": True,
-                     "last_session": last,
-                     "summary": (f"Market closed today ({day}) — no new NSE session. "
-                                 f"Showing the last trading day ({last or 'last session'}); "
-                                 f"snapshot unchanged.")}
-            print(f"[daily] market closed today ({day}); last session {last} — "
-                  f"skipping full pull, keeping existing snapshot", flush=True)
-            _write_report(existing, syms, mode, time.time() - t0, extra)
-            print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
-            return
-
-    if mode == "recover-fund":
-        # Retry-missing for FUNDAMENTALS: the Saturday .info pull is flaky, so some symbols land
-        # with no shares/market cap (they still have price/history rows). Re-pull Yahoo .info for
-        # ONLY those, forcing ttl_days=0 so the cache (which stamps even an empty result 'fresh'
-        # for 7 days) doesn't re-skip them, then recompute market cap from the existing price.
-        if not config.SNAPSHOT.exists():
-            print("[recover-fund] no snapshot — run a daily first", flush=True)
-            return
-        existing = pd.read_parquet(config.SNAPSHOT)
-        mc = pd.to_numeric(existing.get("market_cap_cr"), errors="coerce")
-        sh = pd.to_numeric(existing.get("shares_used"), errors="coerce")
-        need = [s for s in existing.loc[mc.isna() | sh.isna(), "symbol"].astype(str)
-                if s in set(syms)]
-        print(f"[recover-fund] {len(need)} symbols missing shares/market cap", flush=True)
-        if not need:
-            df = existing
-            extra = {"added_type": "fundamentals", "recovered": 0, "missing_before": 0,
-                     "summary": "Retry-missing fundamentals: 0 symbols were missing shares/market cap."}
-        else:
-            fund = fetch.fundamentals(need, ttl_days=0)       # force a fresh .info pull, bypass TTL
-            df = build.build_fund_recovered(existing, fund)
-            df.to_parquet(config.SNAPSHOT, index=False)
-            got = int(pd.to_numeric(df.loc[df["symbol"].isin(need), "market_cap_cr"],
-                                    errors="coerce").notna().sum())
-            mc_total = int(pd.to_numeric(df["market_cap_cr"], errors="coerce").notna().sum())
-            print(f"[recover-fund] recovered market cap for {got}/{len(need)}", flush=True)
-            extra = {"added_type": "fundamentals", "recovered": got, "missing_before": len(need),
-                     "summary": (f"Retry-missing fundamentals: re-pulled {len(need)} symbols from "
-                                 f"Yahoo, recovered shares/market cap for {got}; market cap now "
-                                 f"{mc_total}/{len(df)}.")}
-        _write_report(df, syms, mode, time.time() - t0, extra)
-        print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
-        return
+            msg = (f"Market closed today ({day}) — no new NSE session; kept the last trading "
+                   f"day ({last or 'last session'}).")
+            ops.end("prices", "skipped", msg)
+            _events_op(syms, {})       # events still worth checking (results get declared any day)
+            _write_report(existing, syms, mode, time.time() - t0,
+                          {"market_closed": True, "last_session": last, "summary": msg})
+            return done()
 
     if mode == "recover":
-        # Re-pull ONLY what the last snapshot is missing; splice into it and recompute ranks.
         if not config.SNAPSHOT.exists():
-            print("[recover] no existing snapshot — falling back to a full daily run", flush=True)
+            print("[recover] no snapshot — running a full daily instead", flush=True)
             return main("daily", limit)
         existing = pd.read_parquet(config.SNAPSHOT)
         missing = [s for s in syms if s not in set(existing["symbol"])]
-        print(f"[recover] {len(missing)} symbols missing from last snapshot", flush=True)
-        if not missing:
-            df = existing
-            extra = {"added_type": "OHLCV", "recovered": 0, "missing_before": 0,
-                     "summary": "Retry-missing: 0 symbols were missing — nothing to add."}
-        else:
-            hist_new = fetch.history(missing)
-            print(f"[recover] recovered OHLCV for {len(hist_new)}/{len(missing)} of the missing")
-            fund = fetch.fundamentals(list(hist_new.keys()))   # cache-first
-            df = build.build_recovered(existing, hist_new, fund)
-            df.to_parquet(config.SNAPSHOT, index=False)
-            print(f"[recover] snapshot now {len(df)} rows", flush=True)
-            extra = {"added_type": "OHLCV", "recovered": len(hist_new),
-                     "missing_before": len(missing),
-                     "summary": (f"Retry-missing: added OHLCV for {len(hist_new)} of "
-                                 f"{len(missing)} missing symbols; snapshot now {len(df)} rows.")}
-    else:
-        # daily  : OHLCV pull + scrape sectors for new listings + TTL-cached shares
-        # fundamentals (Saturday job): force a full shares/market-cap re-pull for EVERY symbol
-        hist = fetch.history(syms)
-        print(f"[hist] got OHLCV for {len(hist)}/{len(syms)} symbols")
-        sec_scraped = sec_class = 0
-        if mode == "daily":
-            # scrape only the symbols screener hasn't classified yet (new listings)
-            sec_scraped, sec_class = _scrape_missing_sectors(list(hist.keys()))
-        fund = fetch.fundamentals(list(hist.keys()), ttl_days=0 if mode == "fundamentals" else None)
-        df = build.build_and_save(hist, fund)
-        mc_n = int(pd.to_numeric(df.get("market_cap_cr"), errors="coerce").notna().sum())
-        sec_n = int((df["sector"] != "Unknown").sum())
-        if mode == "fundamentals":
-            extra = {"added_type": "fundamentals", "refetched": len(fund),
-                     "summary": (f"Weekly (Saturday) shares/market-cap refresh — re-pulled all "
-                                 f"{len(fund)} symbols (market cap {mc_n}, sector {sec_n}).")}
-        else:
-            s = (f"Daily: OHLCV for {len(hist)}/{len(syms)} · market cap {mc_n} · "
-                 f"sector {sec_n} · full 52w-history {int(df['full_history'].sum())}.")
-            if sec_scraped:
-                s += f" Scraped {sec_scraped} new symbol(s) for sector ({sec_class} classified)."
-            extra = {"added_type": "OHLCV"}
-            if uni_info and uni_info.get("written"):
-                extra["universe_delta"] = {"total": uni_info["total"],
-                                           "n_added": len(uni_info["added"]),
-                                           "n_removed": len(uni_info["removed"]),
-                                           "added": uni_info["added"][:50]}
-                s += (f" Universe refreshed: +{len(uni_info['added'])} new / "
-                      f"-{len(uni_info['removed'])} delisted (now {uni_info['total']}).")
-            extra["summary"] = s
+        hist = fetch.history(missing) if missing else {}
+        fund = fetch.cached_fundamentals(list(hist)) if hist else None   # no network
+        df = build.build_recovered(existing, hist, fund) if hist else existing
+        df.to_parquet(config.SNAPSHOT, index=False)
+        still = [s for s in missing if s not in hist]
+        ops.end("prices", "partial" if still else "ok",
+                f"Retry missing: recovered {len(hist)} of {len(missing)} missing symbols.",
+                missing=still[:400], n_missing=len(still))
+        _write_report(df, syms, mode, time.time() - t0,
+                      {"recovered": len(hist), "missing_before": len(missing),
+                       "summary": f"Retry-missing prices: {len(hist)}/{len(missing)} recovered."})
+        return done()
 
+    hist = fetch.history(syms)
+    fund = fetch.cached_fundamentals(list(hist))   # no network; old Yahoo shares = fallback only
+    still = [s for s in syms if s not in hist]
+    ops.end("prices", "partial" if still else "ok",
+            f"OHLCV for {len(hist)}/{len(syms)} symbols"
+            + (f"; {len(still)} missing (press Retry)." if still else "."),
+            missing=still[:400], n_missing=len(still))
+
+    # ---------------- events -> targeted screener re-scrape ----------------
+    due, _ = _events_op(list(hist), dict(fetch.LAST_SPLITS))
+    s = _scrape_op(list(due), "events")
+
+    df = build.build_and_save(hist, fund)
+    _earnings_op(df, s["fetched"])
+    c = _coverage(df)
+    summ = (f"Daily: OHLCV {len(hist)}/{len(syms)} · events re-scraped {s['fetched']} "
+            f"({len(s['failed'])} failed) · P/E {c['pe']} · market cap {c['mcap']} · "
+            f"earnings {c['earnings']}.")
+    extra = {"summary": summ, "events_due": len(due)}
+    if uni_info and uni_info.get("written"):
+        extra["universe_delta"] = {"total": uni_info["total"], "n_added": len(uni_info["added"]),
+                                   "n_removed": len(uni_info["removed"]),
+                                   "added": uni_info["added"][:50]}
     _write_report(df, syms, mode, time.time() - t0, extra)
-    print(f"=== done in {(time.time()-t0)/60:.1f} min ===", flush=True)
+    done()
+
+
+MODES = ["daily", "recover", "universe", "recover-events", "scrape", "recover-sector",
+         "recover-financials", "retag"]
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode",
-                    choices=["daily", "recover", "recover-fund", "fundamentals", "retag",
-                             "scrape", "recover-sector"],
-                    default="daily")
+    ap.add_argument("--mode", choices=MODES, default="daily")
     ap.add_argument("--limit", type=int, default=None)
-    ap.add_argument("--refresh-fund", action="store_true",
-                    help="alias for --mode fundamentals (back-compat)")
     ap.add_argument("--force", action="store_true",
-                    help="daily: bypass the market-closed guard and pull even on weekends/"
-                         "holidays (e.g. to regenerate the snapshot after a schema change)")
+                    help="daily: bypass the market-closed guard and pull even on weekends/holidays")
     a = ap.parse_args()
-    main("fundamentals" if a.refresh_fund else a.mode, a.limit, force=a.force)
+    main(a.mode, a.limit, force=a.force)

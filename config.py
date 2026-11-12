@@ -22,14 +22,16 @@ FUND_CACHE = DATA / "fundamentals_cache.parquet"   # slow-changing .info fields,
 SNAPSHOT = DATA / "daily_snapshot.parquet"    # the dashboard contract output
 CORP_ACTIONS = DATA / "corp_actions.parquet"  # corporate-action ledger (optional; not yet produced)
 EVENTS_REPORT = DATA / "events_report.csv"    # this-run events (optional; not yet produced)
+OPS_STATE = DATA / "ops_state.json"           # per-operation last status/summary (Data-refresh cards)
 RUN_REPORT = DATA / "run_report.json"         # last producer run: counts + missing symbols
+FINANCIALS = DATA / "financials.parquet"     # screener quarterly/annual Sales, Net Profit, EPS
 SCREENER_SECTORS = DATA / "screener_sectors.csv"   # screener.in classification + implied shares/EPS
 
 # --- tunables ---
 HISTORY_PERIOD = "max"         # full available history: all-time high/low + (sliced) 52w + momentum
 DAYS_52W = 252                 # trailing trading days treated as the "52-week" window
-HISTORY_BATCH = 50             # tickers per yf.download call (bulk-of-2564 gets rate-limited)
-BATCH_SLEEP = 1.5              # seconds between history batches (politeness)
+HISTORY_BATCH = 500            # tickers per yf.download call (measured 2026-11-12: 200-500 w/ threads ≈ 90 s full universe, no 429s)
+BATCH_SLEEP = 0.5              # seconds between history batches (politeness)
 MAX_RETRIES = 4               # retries on YFRateLimitError, exponential backoff
 BACKOFF_BASE = 5.0            # first backoff sleep (s); doubles each retry
 MIN_FULL_HISTORY_DAYS = 240    # >= this many trading days ⇒ full_history=True

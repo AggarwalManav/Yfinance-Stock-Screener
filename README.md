@@ -28,19 +28,30 @@ Because `data/` is gitignored, `git pull` for code updates never conflicts with 
 data or watchlists. To start over from the starter data: delete `data/` and relaunch.
 Back up = copy the `data/` folder.
 
-## Keeping data fresh (all manual buttons, Dashboard → 🔄 Data refresh)
-| Button | Run it | Takes |
-|---|---|---|
-| **Refresh data** (prices, new listings) | each trading day after close | ~15–25 min |
-| **Full shares / market-cap refresh** | about weekly | ~30+ min |
-| **Full screener.in re-scrape** (sector, P/E EPS, shares) | about monthly + after results season | ~45+ min |
-| **Retry missing …** buttons | when the coverage box shows gaps | minutes |
+## Keeping data fresh (Dashboard → 🔄 Data refresh)
+There is **no cron**. Press **🔄 Refresh data** once per trading day after close (~2–5 min plus
+~1 s per event re-scrape). It runs these steps in order, each a card with its own progress bar,
+log, ▶ Run and ↻ Retry button:
+
+| Card | What | Source | How it runs |
+|---|---|---|---|
+| Symbol list | new listings / delistings | Angel One ∩ Upstox | ⏱ auto, inside Refresh data |
+| Prices (OHLCV) | full adjusted history, ~90 s (threaded, 500/batch) | Yahoo `yf.download` | 🔘 manual (Refresh data) |
+| Corporate events | which symbols need a re-scrape: new / split / bonus / demerger / results / 120-day stale | NSE corporate-actions + board-meetings ∪ Yahoo split column | ⏱ auto |
+| screener.in scrape | sector, shares (→ market cap), EPS (→ P/E) | screener.in | ⏱ auto for event-due symbols; 🔘 full re-scrape ~45–60 min |
+| Earnings history | 13 quarters + ~12 years + TTM: Sales, Net Profit, EPS | same screener page | ⏱ auto with every scrape |
+
+Shares/EPS only change on events, so nothing is re-scraped on a timer and Yahoo `.info` is no
+longer pulled (market cap = price × screener shares). Event detection backtested on 18 months:
+168/172 NSE splits/bonuses/demergers caught (misses = preference-share bonuses, equity unchanged);
+screener shows new results by the next day for ~83% of companies, so results are retried up to
+7 days. screener.in rate-limits at ~1 request/s per IP, so the full re-scrape can't be parallelised.
 
 One job at a time; keep the app (and the computer) awake until it finishes — closing the app
 kills a running job, and nothing is half-written (just press it again). Same from a terminal:
 ```bash
-.venv/bin/python run_daily.py --mode daily          # or recover | fundamentals | recover-fund | scrape | recover-sector
-.venv/bin/python run_daily.py --mode daily --limit 200   # quick smoke test
+.venv/bin/python run_daily.py --mode daily     # or recover | universe | recover-events | scrape | recover-sector | recover-financials | retag
+.venv/bin/python run_daily.py --mode daily --limit 200 --force   # quick smoke test
 ```
 
 ## Dashboard views (sidebar radio)
@@ -86,13 +97,13 @@ kills a running job, and nothing is half-written (just press it again). Same fro
   supply (see refresh section). Residual gaps are only brand-new tickers screener hasn't indexed yet or
   genuine renames/demergers (ZOMATO→ETERNAL) — those still get price/momentum from history and self-heal
   once the ticker resolves + the next screener scrape runs. Screener caps are refreshed by the
-  **Full screener.in re-scrape** button; they're point-in-time shares, so the daily cap stays fresh
-  (price × shares) but a corporate action (split/bonus) is corrected at the next monthly re-scrape.
+  events check (or the full re-scrape button); they're point-in-time shares, so the daily cap stays
+  fresh (price × shares) and a split/bonus/demerger triggers a re-scrape via the events check.
 - Corporate-actions ledger (`corp_actions.parquet`) + events report are **not produced yet** —
   the dashboard's Events tab degrades cleanly (shows "none recorded"). Splits/bonuses are
   silently price-adjusted (`auto_adjust=True`) but not surfaced as events. Follow-up work.
-- Symbol universe (`data/universe.csv`) is a static seed; renames/new listings need a periodic
-  refresh of that file.
+- NSE event feeds are unofficial endpoints; if NSE is unreachable the events check falls back to
+  Yahoo splits + new + stale and says so on the card (press ↻ Retry later).
 
 ## Data sources (in brief)
 - **Prices/OHLCV** — Yahoo Finance (`yfinance`). `listing_date` = first day Yahoo has prices (sticky).
