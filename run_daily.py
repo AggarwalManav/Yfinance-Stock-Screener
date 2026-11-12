@@ -130,7 +130,8 @@ def _scrape_op(syms, kind, force=True):
 def _earnings_op(df, fetched):
     ops.begin("earnings")
     c = _coverage(df)
-    missing = [s for s in df["symbol"] if s not in set(screener_sectors.load_financials()["symbol"])]
+    have = set(screener_sectors.load_financials()["symbol"])   # read once, not once per symbol
+    missing = [s for s in df["symbol"] if s not in have]
     ops.end("earnings", "ok" if not missing else "partial",
             f"Earnings history for {c['earnings']}/{c['n']} symbols "
             f"({fetched} updated this run).", missing=missing[:400], n_missing=len(missing))
