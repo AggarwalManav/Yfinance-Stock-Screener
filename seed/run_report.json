@@ -1,24 +1,23 @@
 {
-  "mode": "scrape",
-  "generated_at_utc": "2026-11-01T08:09:54+00:00",
-  "duration_min": 62.7,
-  "asof": "2026-10-29",
-  "universe": 2584,
-  "rows": 2583,
-  "history_retrieved": 2583,
+  "mode": "recover-financials",
+  "generated_at_utc": "2026-11-12T17:12:29+00:00",
+  "duration_min": 0.1,
+  "asof": "2026-11-12",
+  "universe": 2598,
+  "rows": 2597,
+  "history_retrieved": 2597,
   "history_missing": 1,
-  "market_cap_present": 2583,
-  "sector_present": 2582,
-  "full_history": 2176,
+  "market_cap_present": 2595,
+  "sector_present": 2596,
+  "full_history": 2194,
   "cap_tiers": {
-    "small": 2333,
+    "small": 2347,
     "mid": 150,
     "large": 100
   },
   "missing_symbols": [
     "SHIVAM-RE1"
   ],
-  "added_type": "sector",
-  "refetched": 2584,
-  "summary": "Full monthly screener re-scrape \u2014 re-fetched 2584 symbol(s) (0 err). Now: sector 2582/2583, P/E 2513/2583, market cap 2583/2583."
+  "refetched": 3,
+  "summary": "Screener re-scrape (retry missing earnings): 3 fetched, 0 failed. Now P/E 2528/2597, market cap 2595/2597, sector 2596/2597, earnings 2595/2597."
 }
