@@ -8,18 +8,15 @@ seed/  = a starter copy of the data, tracked in git. On first run any file missi
 import shutil
 from pathlib import Path
 
-# Verify HTTPS against the OPERATING SYSTEM's certificate store instead of Python's bundled one.
-# Antivirus / office networks that inspect HTTPS install their own root certificate in the OS;
-# without this, every request on such a laptop fails with a certificate error.
-try:
-    import truststore
-    truststore.inject_into_ssl()
-except Exception:
-    pass
-
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 SEED = ROOT / "seed"
+
+# Trust the OS certificate store for every HTTP client (work laptops / antivirus that inspect
+# HTTPS otherwise fail with certificate errors). See pipeline/certs.py.
+(ROOT / "logs").mkdir(exist_ok=True)
+from pipeline import certs as _certs   # noqa: E402
+_certs.setup(ROOT / "logs")
 DATA.mkdir(parents=True, exist_ok=True)
 if SEED.is_dir():
     for _f in SEED.iterdir():

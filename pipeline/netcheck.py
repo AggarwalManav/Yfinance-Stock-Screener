@@ -76,6 +76,16 @@ def main():
             print(f"\n❌ {label}: {type(e).__name__}  ({host} → {ip})\n   {str(e)[:220]}")
             if "SSL" in str(e).upper() or "CERTIFICATE" in str(e).upper():
                 print("   certificate received: " + _issuer(host))
+    try:   # yfinance talks to Yahoo through curl_cffi, which uses its own cert file
+        from curl_cffi import requests as creq
+        r = creq.get("https://query1.finance.yahoo.com/v8/finance/chart/RELIANCE.NS?range=5d",
+                     impersonate="chrome", timeout=20)
+        print(f"\n✅ Prices via yfinance's client (curl_cffi): HTTP {r.status_code}")
+    except Exception as e:
+        bad += 1
+        print(f"\n❌ Prices via yfinance's client (curl_cffi): {type(e).__name__}\n   {str(e)[:220]}")
+    import os
+    print(f"\ncurl CA bundle: {os.environ.get('CURL_CA_BUNDLE') or '(default)'}")
     print("\n" + ("All sources reachable." if not bad else
                   f"{bad} source(s) failed. Send this whole output to whoever maintains the app."))
 
