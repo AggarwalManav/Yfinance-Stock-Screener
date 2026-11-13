@@ -17,6 +17,17 @@ First run creates `.venv/` and installs `requirements.txt`; later runs just laun
 The dashboard opens at **http://localhost:8501** (`PORT=8502 ./start.sh` to change).
 Stop with Ctrl+C (or close the window on Windows).
 
+## If a refresh fails with an SSL / certificate error
+Usually antivirus (Kaspersky, Avast, ESET, Quick Heal…) or an office network inspecting HTTPS, or
+an ISP/DNS filter blocking a site. The app already trusts your computer's own certificate store
+(`truststore`), which fixes the antivirus/office case after `git pull` + relaunching `start.sh`.
+If it still fails, run the network check and look at the "certificate received … by [...]" line:
+```bash
+.venv/bin/python -m pipeline.netcheck        # Windows: .venv\Scripts\python -m pipeline.netcheck
+```
+Issuer = your antivirus/company → turn off its "HTTPS / SSL scanning" (or whitelist the site).
+Issuer = something unrelated to the site → the ISP/DNS is redirecting it; switch DNS to 1.1.1.1 or 8.8.8.8.
+
 ## Where data lives
 ```
 seed/   tracked in git — a starter snapshot so the app has data on the very first launch

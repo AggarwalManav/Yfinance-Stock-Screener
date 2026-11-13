@@ -15,8 +15,10 @@ result, the existing universe.csv is kept rather than clobbered.
 """
 import config
 
-ANGEL_SCRIP_URL = ("https://margincalculator.angelbroking.com/"
-                   "OpenAPI_File/files/OpenAPIScripMaster.json")
+# Angel One's current domain first; the old angelbroking.com name is blocked / mis-routed by
+# some ISPs and DNS filters (shows up as "certificate doesn't match").
+ANGEL_SCRIP_URLS = ("https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json",
+                    "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json")
 UPSTOX_URL = "https://assets.upstox.com/market-quote/instruments/exchange/complete.csv.gz"
 EQUITY_SUFFIXES = ("-EQ", "-BE")   # NSE main-board equity series (EQ + trade-to-trade BE)
 MIN_PLAUSIBLE = 2000               # below this we assume a bad pull and keep the old file
@@ -25,9 +27,24 @@ _UA = {"User-Agent": "nse-screener/1.0"}
 
 def _fetch_angel(timeout=60):
     import requests
-    r = requests.get(ANGEL_SCRIP_URL, timeout=timeout, headers=_UA)
-    r.raise_for_status()
-    return r.json()
+    errs = []
+    for url in ANGEL_SCRIP_URLS:
+        try:
+            r = requests.get(url, timeout=timeout, headers=_UA)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            errs.append(f"{url.split('/')[2]}: {_why(e)}")
+    raise RuntimeError("Angel One list unreachable — " + " | ".join(errs))
+
+
+def _why(e):
+    """Short, human reason for a failed request (SSL problems get a hint)."""
+    m = str(e)
+    if "CERTIFICATE" in m.upper() or "SSL" in m.upper():
+        return ("SSL certificate problem (antivirus/office network HTTPS inspection or an ISP "
+                "block — run `python -m pipeline.netcheck`)")
+    return f"{type(e).__name__}: {m[:120]}"
 
 
 def _fetch_upstox(timeout=60):
@@ -37,8 +54,11 @@ def _fetch_upstox(timeout=60):
     import gzip
     import io
     import requests
-    r = requests.get(UPSTOX_URL, timeout=timeout, headers=_UA)
-    r.raise_for_status()
+    try:
+        r = requests.get(UPSTOX_URL, timeout=timeout, headers=_UA)
+        r.raise_for_status()
+    except Exception as e:
+        raise RuntimeError(f"Upstox list unreachable — {_why(e)}") from None
     out = {}
     with gzip.open(io.BytesIO(r.content), "rt") as f:
         for row in csv.DictReader(f):

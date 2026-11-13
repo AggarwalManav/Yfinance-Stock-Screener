@@ -8,6 +8,15 @@ seed/  = a starter copy of the data, tracked in git. On first run any file missi
 import shutil
 from pathlib import Path
 
+# Verify HTTPS against the OPERATING SYSTEM's certificate store instead of Python's bundled one.
+# Antivirus / office networks that inspect HTTPS install their own root certificate in the OS;
+# without this, every request on such a laptop fails with a certificate error.
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:
+    pass
+
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 SEED = ROOT / "seed"
