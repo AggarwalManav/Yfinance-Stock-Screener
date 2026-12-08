@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 import config
+from pipeline import taxonomy
 
 
 def _slug(s):
@@ -32,6 +33,7 @@ def _screener_classification():
     granular — the preferred taxonomy. Returns None if the file isn't present yet."""
     try:
         s = pd.read_csv(config.SCREENER_SECTORS, dtype=str).fillna("")
+        s = taxonomy.fill(s)      # screener omits the top 2 tiers on ~8% of pages
         return s.drop_duplicates("symbol").set_index("symbol")
     except Exception:
         return None
