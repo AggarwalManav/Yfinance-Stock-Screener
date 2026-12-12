@@ -365,6 +365,7 @@ if {"price", "high_52w_calc"} <= set(df.columns):
 
 st.session_state.setdefault("detail_symbol", None)
 st.session_state.setdefault("nonce", 0)   # bumped on Back -> clears table selections
+st.session_state.setdefault("group_view", None)   # {tier: value} of an open group page
 
 
 def open_detail(symbol):
@@ -546,8 +547,9 @@ def taxonomy_filter(d, key, with_cap=True):
               or pe_min is not None or pe_max is not None)
     if active:
         # inferred full path(s)
-        paths = (out[[c for c, _ in tiers]].astype(str).drop_duplicates()
-                 .apply(lambda r: " › ".join(dict.fromkeys(r)), axis=1).tolist())
+        paths = ([" › ".join(dict.fromkeys(r)) for r in
+                  out[[c for c, _ in tiers]].astype(str).drop_duplicates().itertuples(index=False)]
+                 if len(out) else [])
         if 0 < len(paths) <= 6:
             st.caption("Path: " + "   ·   ".join(sorted(set(paths))))
         # reset every selection for this filter (on_click runs before the rerun, the only
@@ -908,25 +910,22 @@ _NEARLOW_STYLE = ("background-color:#1a7f37;color:white;font-weight:600;"
                   "text-align:center;border-radius:12px")
 
 
-def _render_top5(ind_df, key):
-    """The top-5-by-market-cap table for one industry: rank serial, 52w high/low, a green
-    'Near 52w low' pill, and row-click → the stock's detail page."""
-    t = ind_df.sort_values("market_cap_cr", ascending=False).head(5).reset_index(drop=True)
+def _leader_table(t, key, extra=(), height=None):
+    """Clickable stock table used by the sector tree and the group page. `t` is already
+    selected + ordered and carries a "Rank" column; `extra` = additional (col, label) pairs
+    shown before the Alert pill. Row-click -> the stock's detail page."""
+    t = t.reset_index(drop=True)
     symbols = t["symbol"].tolist()          # display order -> for click mapping
-    # Rank = the REAL within-peer-group rank (mcap_rank_in_peer, computed once over the whole
-    # universe), NOT a 1..N serial over the filtered rows — otherwise a listing-age/cap filter
-    # would relabel a stock that's really #40 in its peer group as "#1". Falls back to a serial
-    # only if the stored rank is somehow absent.
-    t["Rank"] = (pd.to_numeric(t.get("mcap_rank_in_peer"), errors="coerce").astype("Int64")
-                 if "mcap_rank_in_peer" in t.columns else range(1, len(t) + 1))
     t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
-    show = (t[["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
-               "upside_to_52wh", "pct_from_low", "pe_ratio", "market_cap_cr", "Alert"]]
+    cols = (["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
+             "upside_to_52wh", "pct_from_low", "pe_ratio", "market_cap_cr"]
+            + [c for c, _ in extra if c in t.columns] + ["Alert"])
+    show = (t[cols]
             .rename(columns={"symbol": "Symbol", "company_name": "Company",
                              "pe_ratio": "P/E", "market_cap_cr": "Mkt Cap (Cr)",
                              "price": "Price", "low_52w_calc": "52w low",
                              "high_52w_calc": "52w high", "upside_to_52wh": "Upside potential",
-                             "pct_from_low": "% above low"}))
+                             "pct_from_low": "% above low", **dict(extra)}))
     labels, statekey, bcfg = _int_button(key, symbols)
     colcfg = {}
     if labels is not None:
@@ -938,10 +937,10 @@ def _render_top5(ind_df, key):
                     "% above low": "{:+.2f}%"}, na_rep="—")
            .set_properties(subset=["Upside potential"], **{"font-weight": "bold"})
            .map(lambda v: _NEARLOW_STYLE if v == "Near 52w low" else "", subset=["Alert"]))
+    kw = {"height": height} if height else {}
     ev = st.dataframe(sty, hide_index=True, width="stretch",
                       on_select="rerun", selection_mode="single-row",
-                      column_config=colcfg,
-                      key=f"{key}_{st.session_state.nonce}")
+                      column_config=colcfg, key=f"{key}_{st.session_state.nonce}", **kw)
     try:
         rows = ev.selection.rows
     except Exception:
@@ -950,33 +949,85 @@ def _render_top5(ind_df, key):
         open_detail(symbols[rows[0]])
 
 
-def _render_tier(d, tiers, prefix, parent_val, counter):
+def _render_topn(ind_df, key, topn):
+    """Top-N-by-market-cap table for one deepest-tier industry. Rank = the REAL within-peer
+    rank (mcap_rank_in_peer, computed once over the whole universe), never a 1..N serial over
+    the filtered rows, so a filtered-in #9 is labelled #9, not #1."""
+    t = ind_df.sort_values("market_cap_cr", ascending=False).head(topn).copy()
+    t["Rank"] = (pd.to_numeric(t.get("mcap_rank_in_peer"), errors="coerce").astype("Int64")
+                 if "mcap_rank_in_peer" in t.columns else range(1, len(t) + 1))
+    _leader_table(t, key)
+
+
+def open_group(path):
+    """Open the all-stocks page for one taxonomy node. `path` = {tier_col: value} from the
+    broad sector down to the clicked tier (ancestors included, so repeated names never clash)."""
+    st.session_state.group_view = dict(path)
+
+
+def _close_group():
+    st.session_state.group_view = None
+    st.session_state.nonce += 1
+
+
+def _tier_header(text, depth, path, bkey):
+    """Numbered tier heading + a small ↗ button that opens the group's all-stocks page."""
+    c1, c2 = st.columns([24, 1], vertical_alignment="center")
+    with c1:
+        if depth == 0:
+            st.header(text)
+        elif depth == 1:
+            st.subheader(text)
+        else:
+            st.markdown(f"#### {text}" if depth == 2 else text)
+    c2.button(":material/open_in_new:", key=bkey, on_click=open_group, args=(path,),
+              help="Open a page with every stock in this group", type="tertiary")
+
+
+def _render_tier(tree, rows, tiers, prefix, parent_val, counter, path, topn, start=0):
     """Recursively render the numbered classification tree down to the deepest tier, where
     leaders are compared like-with-like (airlines vs airlines, not all of transport). A tier
     whose value just repeats its parent (e.g. macro Services → sector Services) is collapsed so
-    the numbering stays tight — 1 Services → 1.1 Transport Services → 1.1.1 Airline → stocks."""
+    the numbering stays tight — 1 Services → 1.1 Transport Services → 1.1.1 Airline → stocks.
+    `tree` (only the tier dropdowns applied) decides which headers exist, so an industry whose
+    leaders are all filtered out still shows — empty — instead of vanishing; `rows` = the
+    stocks that actually get listed. Returns the last sibling number used, so a collapsed
+    tier continues its parent's numbering instead of restarting it."""
     col = tiers[0]
-    order = (d.groupby(col)["market_cap_cr"].sum()
+    order = (tree.groupby(col)["market_cap_cr"].sum()
              .sort_values(ascending=False, na_position="last").index.tolist())
-    n = 0
+    n = start
     for val in order:
-        g = d[d[col] == val]
+        g, gr = tree[tree[col] == val], rows[rows[col] == val]
+        p = {**path, col: val}
         if val == parent_val and len(tiers) > 1:      # repeated tier -> collapse, keep numbering
-            _render_tier(g, tiers[1:], prefix, val, counter)
+            n = _render_tier(g, gr, tiers[1:], prefix, val, counter, p, topn, start=n)
             continue
         n += 1
         num = f"{prefix}{n}"
         depth = num.count(".")
         if len(tiers) == 1:                           # leaf -> the stock leaderboard
-            near = int(g["near_low"].sum())
-            st.markdown(f"**{num}. {val}**" + (f"  ·  🟢 {near} near 52w low" if near else ""))
-            _render_top5(g, key=f"sec5_{counter[0]}")
+            near = int(gr["near_low"].sum())
+            _tier_header(f"**{num}. {val}**" + (f"  ·  🟢 {near} near 52w low" if near else ""),
+                         3, p, "grpbtn_" + "|".join(map(str, p.values())))
+            if gr.empty:
+                st.caption(f"— none of the top-{topn} leaders match the filters")
+            else:
+                _render_topn(gr, key=f"sec5_{counter[0]}", topn=topn)
             counter[0] += 1
         else:
-            head = f"{num}. {val}"
-            (st.header if depth == 0 else st.subheader if depth == 1
-             else lambda x: st.markdown(f"#### {x}"))(head)
-            _render_tier(g, tiers[1:], prefix=f"{num}.", parent_val=val, counter=counter)
+            _tier_header(f"{num}. {val}", depth, p, "grpbtn_" + "|".join(map(str, p.values())))
+            _render_tier(g, gr, tiers[1:], f"{num}.", val, counter, p, topn)
+    return n
+
+
+def _near_low(d, band):
+    d["price_n"] = pd.to_numeric(d.get("price"), errors="coerce")
+    d["low_n"] = pd.to_numeric(d.get("low_52w_calc"), errors="coerce")
+    d["pct_from_low"] = ((d["price_n"] / d["low_n"] - 1) * 100).round(2)
+    d["near_low"] = (d["low_n"].gt(0) & d["price_n"].le(d["low_n"] * (1 + band))
+                     & d["price_n"].ge(d["low_n"] * (1 - band)))
+    return d
 
 
 def page_sector():
@@ -984,22 +1035,80 @@ def page_sector():
     asof = _asof(df)
     _freshness_banner(asof)
 
-    low_pct = st.slider("“Near 52-week low” band (±%)", 1.0, 20.0, 5.0, 0.5,
+    low_pct = st.slider("“Near 52-week low” band (±%)", 1.0, 20.0,
+                        float(st.session_state.get("_low_band", 5.0)), 0.5,
                         help="A stock gets the green tag when its price is within this band "
                              "of its 52-week low.")
-    d = taxonomy_filter(df.copy(), key="sector")
-    d["price_n"] = pd.to_numeric(d.get("price"), errors="coerce")
-    d["low_n"] = pd.to_numeric(d.get("low_52w_calc"), errors="coerce")
-    d["pct_from_low"] = ((d["price_n"] / d["low_n"] - 1) * 100).round(2)
-    band = low_pct / 100.0
-    d["near_low"] = (d["low_n"].gt(0) & d["price_n"].le(d["low_n"] * (1 + band))
-                     & d["price_n"].ge(d["low_n"] * (1 - band)))
+    st.session_state["_low_band"] = low_pct      # plain key -> survives the group/detail pages
+    t1, t2 = st.columns([1, 3], vertical_alignment="bottom")
+    topn = int(t1.number_input("Show top N per industry", 1, 20,
+                               int(st.session_state.get("_sec_topn", 5)), 1))
+    st.session_state["_sec_topn"] = topn
+    strict = t2.checkbox(f"Only the true top-{topn} leaders", value=st.session_state.get(
+                             "_sec_strict", True),
+                         help="ON: rank the whole industry first, then apply the filters, so a "
+                              "filter only hides leaders (the list shrinks). OFF: filter first, "
+                              "then show the N biggest that pass, e.g. the 5 biggest small-caps "
+                              "per industry; the Rank column still shows each one's real rank.")
+    st.session_state["_sec_strict"] = strict
 
-    tiers = [c for c in _TIER_COLS if c in d.columns] or ["sector"]
+    band = low_pct / 100.0
+    rows = _near_low(taxonomy_filter(df.copy(), key="sector"), band)
+    # headers come from the tier dropdowns ONLY (not cap/age/P-E/...), so emptied industries stay
+    nk = st.session_state.get("tax_sector_nonce", 0)
+    tree = df
+    for c, _ in _TAX_TIERS:
+        v = st.session_state.get(f"tax_sector_{c}_{nk}") or []
+        if v and c in tree.columns:
+            tree = tree[tree[c].astype(str).isin(v)]
+    if strict and "mcap_rank_in_peer" in rows.columns:
+        rows = rows[pd.to_numeric(rows["mcap_rank_in_peer"], errors="coerce") <= topn]
+
+    tiers = [c for c in _TIER_COLS if c in df.columns] or ["sector"]
     st.caption(f"Full taxonomy ({' › '.join(c.replace('basic_industry','industry') for c in tiers)}) "
-               "— top-5 market-cap leaders at the deepest level, so like compares with like. "
-               "🟢 green = near its 52-week low · click any row to open its page.")
-    _render_tier(d, tiers, prefix="", parent_val=None, counter=[0])
+               f"— top-{topn} market-cap leaders at the deepest level, so like compares with like. "
+               "🟢 green = near its 52-week low · click any row to open its page · "
+               ":material/open_in_new: next to a heading = every stock in that group.")
+    if rows.empty:
+        st.info(f"No top-{topn} leader matches the current filters — every industry below is "
+                "empty.")
+    _render_tier(tree, rows, tiers, prefix="", parent_val=None, counter=[0], path={}, topn=topn)
+
+
+def render_group(path):
+    """All stocks in one taxonomy node (any tier), ranked by market cap within that node."""
+    top = st.columns([1, 5])[0]
+    if top.button("← Back", width="stretch"):
+        _close_group()
+        st.rerun()
+    g = df
+    for c, v in path.items():
+        if c in g.columns:
+            g = g[g[c].astype(str) == str(v)]
+    labels = dict(_TAX_TIERS)
+    last_col = list(path)[-1]
+    name = path[last_col]
+    st.title(str(name))
+    chain = list(dict.fromkeys(str(v) for v in path.values()))
+    st.caption(f"{labels.get(last_col, last_col)}  ·  " + " › ".join(chain)
+               + f"   ·   as of {_asof(df)}")
+    if g.empty:
+        st.warning("No stocks in this group in the current snapshot.")
+        return
+    band = float(st.session_state.get("_low_band", 5.0)) / 100.0
+    g = _near_low(g.copy(), band).sort_values("market_cap_cr", ascending=False,
+                                              na_position="last")
+    g["Rank"] = range(1, len(g) + 1)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Stocks", f"{len(g):,}")
+    m2.metric("Total market cap (Cr)", f"{pd.to_numeric(g['market_cap_cr'], errors='coerce').sum():,.0f}")
+    m3.metric(f"Near 52w low (±{band*100:g}%)", f"{int(g['near_low'].sum()):,}")
+    deepest = last_col == "basic_industry"
+    extra = [("cap_tag", "Cap")] + ([] if deepest else [("basic_industry", "Industry (deep)")])
+    st.caption("Rank = by market cap within this group"
+               + ("" if deepest else " (not the deep-industry rank)")
+               + " · click any row to open its page.")
+    _leader_table(g, key="grp", extra=extra, height=min(36 * (len(g) + 1) + 4, 720))
 
 
 # ------------------------------------------------------------ 52-week lows
@@ -1348,8 +1457,18 @@ def page_watchlists():
 
 
 # ============================================================ ROUTER
+# Streamlit drops a widget's state on any run where that widget isn't drawn, so opening a stock
+# or group page used to wipe every page filter. Re-assigning the filter keys each run keeps
+# them (the documented multipage pattern). Buttons are skipped: their state can't be set.
+for _k in [k for k in st.session_state if isinstance(k, str) and k.startswith("tax_")
+           and not k.endswith("_clear")]:
+    st.session_state[_k] = st.session_state[_k]
+
 if st.session_state.detail_symbol:
     render_detail(st.session_state.detail_symbol)
+    st.stop()
+if st.session_state.get("group_view"):
+    render_group(st.session_state.group_view)
     st.stop()
 
 with st.sidebar:
