@@ -737,19 +737,22 @@ def render_detail(symbol):
             else df.iloc[0:0]
         peer_df = peer_df.sort_values("market_cap_cr", ascending=False).head(15).reset_index(drop=True)
         if not peer_df.empty:
+            peer_df["pct_below_high"] = _pct_below_high(peer_df)
             rivals = (peer_df[["mcap_rank_in_peer", "symbol", "company_name", "price",
-                               "low_52w_calc", "high_52w_calc", "upside_to_52wh", "pe_ratio",
-                               "market_cap_cr"]]
+                               "low_52w_calc", "high_52w_calc", "upside_to_52wh",
+                               "pct_below_high", "pe_ratio", "market_cap_cr"]]
                       .rename(columns={"mcap_rank_in_peer": "Rank", "symbol": "Symbol",
                                        "company_name": "Company", "price": "Price",
                                        "low_52w_calc": "52w low", "high_52w_calc": "52w high",
                                        "upside_to_52wh": "Upside potential", "pe_ratio": "P/E",
+                                       "pct_below_high": "% below high",
                                        "market_cap_cr": "Mkt Cap (Cr)"}))
             sty = (rivals.style
                    .format({"Price": "₹{:,.2f}", "Mkt Cap (Cr)": "{:,.0f}",
                             "52w low": "₹{:,.2f}", "52w high": "₹{:,.2f}", "P/E": "{:,.1f}",
-                            "Upside potential": "{:+.2f}%"}, na_rep="—")
-                   .set_properties(subset=["Upside potential"], **{"font-weight": "bold"}))
+                            "Upside potential": "{:+.2f}%", "% below high": "{:.2f}%"},
+                           na_rep="—")
+                   .set_properties(subset=["% below high"], **_FALL_STYLE))
             ev = st.dataframe(sty, hide_index=True, width="stretch",
                               on_select="rerun", selection_mode="single-row",
                               key=f"rivals_{symbol}_{st.session_state.nonce}")
@@ -908,6 +911,17 @@ def page_screener():
 # ------------------------------------------------------------ Sector analysis
 _NEARLOW_STYLE = ("background-color:#1a7f37;color:white;font-weight:600;"
                   "text-align:center;border-radius:12px")
+# "% below 52w high" = the column to compare against peers: bold steel blue, a neutral tone
+# (not red/green) that stays readable on both the light and the dark Streamlit theme.
+_FALL_STYLE = {"font-weight": "bold", "color": "#5B8FD6"}
+
+
+def _pct_below_high(d):
+    """How far price sits under its 52-week high, 0..100 (bounded, so it compares linearly
+    against peers — unlike upside, which explodes for deep fallers)."""
+    p = pd.to_numeric(d.get("price"), errors="coerce")
+    h = pd.to_numeric(d.get("high_52w_calc"), errors="coerce")
+    return ((1 - p / h.where(h > 0)) * 100).round(2)
 
 
 def _leader_table(t, key, extra=(), height=None):
@@ -918,14 +932,14 @@ def _leader_table(t, key, extra=(), height=None):
     symbols = t["symbol"].tolist()          # display order -> for click mapping
     t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
     cols = (["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
-             "upside_to_52wh", "pct_from_low", "pe_ratio", "market_cap_cr"]
+             "upside_to_52wh", "pct_below_high", "pe_ratio", "market_cap_cr"]
             + [c for c, _ in extra if c in t.columns] + ["Alert"])
     show = (t[cols]
             .rename(columns={"symbol": "Symbol", "company_name": "Company",
                              "pe_ratio": "P/E", "market_cap_cr": "Mkt Cap (Cr)",
                              "price": "Price", "low_52w_calc": "52w low",
                              "high_52w_calc": "52w high", "upside_to_52wh": "Upside potential",
-                             "pct_from_low": "% above low", **dict(extra)}))
+                             "pct_below_high": "% below high", **dict(extra)}))
     labels, statekey, bcfg = _int_button(key, symbols)
     colcfg = {}
     if labels is not None:
@@ -934,8 +948,8 @@ def _leader_table(t, key, extra=(), height=None):
     sty = (show.style
            .format({"Mkt Cap (Cr)": "{:,.0f}", "Price": "{:,.2f}", "52w low": "{:,.2f}",
                     "52w high": "{:,.2f}", "Upside potential": "{:+.2f}%", "P/E": "{:,.1f}",
-                    "% above low": "{:+.2f}%"}, na_rep="—")
-           .set_properties(subset=["Upside potential"], **{"font-weight": "bold"})
+                    "% below high": "{:.2f}%"}, na_rep="—")
+           .set_properties(subset=["% below high"], **_FALL_STYLE)
            .map(lambda v: _NEARLOW_STYLE if v == "Near 52w low" else "", subset=["Alert"]))
     kw = {"height": height} if height else {}
     ev = st.dataframe(sty, hide_index=True, width="stretch",
@@ -1025,6 +1039,7 @@ def _near_low(d, band):
     d["price_n"] = pd.to_numeric(d.get("price"), errors="coerce")
     d["low_n"] = pd.to_numeric(d.get("low_52w_calc"), errors="coerce")
     d["pct_from_low"] = ((d["price_n"] / d["low_n"] - 1) * 100).round(2)
+    d["pct_below_high"] = _pct_below_high(d)
     d["near_low"] = (d["low_n"].gt(0) & d["price_n"].le(d["low_n"] * (1 + band))
                      & d["price_n"].ge(d["low_n"] * (1 - band)))
     return d
