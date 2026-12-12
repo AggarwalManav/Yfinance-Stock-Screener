@@ -72,8 +72,10 @@ PARENT = {
 
 # Stocks whose screener.in page has NO breadcrumb at all — classified by hand.
 SYMBOL_OVERRIDES = {
-    # Bombay Coated & Special Steels: coated/special steel products
-    "BCSSL": ("Commodities", "Metals & Mining", "Ferrous Metals", "Iron & Steel"),
+    # Bombay Coated & Special Steels: steel service centre — slits/cuts/embosses bought-in coils
+    # for OEMs, does not make steel (screener About + RHP). Moneycontrol/Groww only say
+    # "Metals & Mining › Iron & Steel" (2 tiers); in the 4-tier tree a processor = Iron & Steel Products.
+    "BCSSL": ("Industrials", "Capital Goods", "Industrial Products", "Iron & Steel Products"),
 }
 
 TIERS = ("broad_sector", "sector", "broad_industry", "industry")

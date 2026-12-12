@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 import config
-from pipeline import fetch, build, universe, screener_sectors, events, ops
+from pipeline import fetch, build, universe, screener_sectors, events, ops, taxonomy
 
 
 def _write_report(df, universe_syms, mode, duration_s, extra=None):
@@ -166,9 +166,13 @@ def main(mode="daily", limit=None, force=False):
         elif mode == "recover-sector":
             rows = screener_sectors._load_existing()
             prev_failed = set((ops.load().get("scrape") or {}).get("failed", []))
+            # judge "sector missing" AFTER the taxonomy fill: pages screener serves without the top
+            # 2 tiers are already complete — re-scraping them just returns the same blanks.
+            filled = (taxonomy.fill(pd.DataFrame(list(rows.values())).fillna("").astype(str))
+                      .set_index("symbol")["sector"] if rows else pd.Series(dtype=str))
             todo = [s for s in syms if s not in rows or s in prev_failed
                     or not str(rows[s].get("scr_market_cap_cr", "")).strip()
-                    or not str(rows[s].get("sector", "")).strip()]
+                    or not str(filled.get(s, "")).strip()]
             kind = "retry missing/failed"
         elif mode == "recover-financials":
             have = set(screener_sectors.load_financials()["symbol"])
