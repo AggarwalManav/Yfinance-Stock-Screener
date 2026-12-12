@@ -739,8 +739,8 @@ def render_detail(symbol):
         if not peer_df.empty:
             peer_df["pct_below_high"] = _pct_below_high(peer_df)
             rivals = (peer_df[["mcap_rank_in_peer", "symbol", "company_name", "price",
-                               "low_52w_calc", "high_52w_calc", "upside_to_52wh",
-                               "pct_below_high", "pe_ratio", "market_cap_cr"]]
+                               "low_52w_calc", "high_52w_calc", "pct_below_high",
+                               "upside_to_52wh", "pe_ratio", "market_cap_cr"]]
                       .rename(columns={"mcap_rank_in_peer": "Rank", "symbol": "Symbol",
                                        "company_name": "Company", "price": "Price",
                                        "low_52w_calc": "52w low", "high_52w_calc": "52w high",
@@ -911,9 +911,9 @@ def page_screener():
 # ------------------------------------------------------------ Sector analysis
 _NEARLOW_STYLE = ("background-color:#1a7f37;color:white;font-weight:600;"
                   "text-align:center;border-radius:12px")
-# "% below 52w high" = the column to compare against peers: bold steel blue, a neutral tone
-# (not red/green) that stays readable on both the light and the dark Streamlit theme.
-_FALL_STYLE = {"font-weight": "bold", "color": "#5B8FD6"}
+# "% below 52w high" = the column to compare against peers: bold white (neutral, not red/green;
+# chosen for the dark theme — on a light theme it would be near-invisible).
+_FALL_STYLE = {"font-weight": "bold", "color": "white"}
 
 
 def _pct_below_high(d):
@@ -932,7 +932,7 @@ def _leader_table(t, key, extra=(), height=None):
     symbols = t["symbol"].tolist()          # display order -> for click mapping
     t["Alert"] = t["near_low"].map(lambda x: "Near 52w low" if x else "")
     cols = (["Rank", "symbol", "company_name", "price", "low_52w_calc", "high_52w_calc",
-             "upside_to_52wh", "pct_below_high", "pe_ratio", "market_cap_cr"]
+             "pct_below_high", "upside_to_52wh", "pe_ratio", "market_cap_cr"]
             + [c for c, _ in extra if c in t.columns] + ["Alert"])
     show = (t[cols]
             .rename(columns={"symbol": "Symbol", "company_name": "Company",
