@@ -28,8 +28,9 @@ from dashboard import jobs
 st.set_page_config(page_title="NSE Momentum Screener", layout="wide")
 
 # ---------------------------------------------------------- Watchlists (local CSV)
-# Watchlists live in data/watchlists.csv (schema: list_name,symbol) on this computer. Edits are
-# instant in-session; the ⭐ Watchlists page's **Save** button writes them to the file.
+# Watchlists live in data/watchlists.csv (schema: list_name,symbol) on this computer. The file is
+# the ONLY copy: every add/remove/create/delete reads it, changes it and writes it back at once
+# (atomic temp-file swap), so there's no Save button and two open tabs can never disagree.
 WATCHLISTS_CSV = config.SNAPSHOT.parent / "watchlists.csv"
 _WL_COL = "Watchlist"          # the df column the in-row add/remove button renders under
 
@@ -65,12 +66,21 @@ def _read_watchlists_file():
         return {}
 
 
+_WL_CACHE = {}
+
+
 def _watchlists():
-    """Session working-copy of all watchlists, loaded once from the CSV. Edits mutate this dict
-    in-session (instant); Save writes it back to the file."""
-    if "watchlists" not in st.session_state:
-        st.session_state.watchlists = _read_watchlists_file()
-    return st.session_state.watchlists
+    """All watchlists, straight from the CSV. Cached on the file's mtime+size, so the many
+    tables per page don't re-parse it; any write changes the mtime and invalidates the cache.
+    Treat as read-only — mutators work on a copy via _wl_edit()."""
+    try:
+        stt = WATCHLISTS_CSV.stat()
+        sig = (stt.st_mtime_ns, stt.st_size)
+    except OSError:
+        return {}
+    if _WL_CACHE.get("sig") != sig:
+        _WL_CACHE.update(sig=sig, data=_read_watchlists_file())
+    return _WL_CACHE["data"]
 
 
 def _wl_to_df(data):
@@ -91,70 +101,62 @@ def _active_list():
     return al if al in data else next(iter(data), None)
 
 
-def _wl_ops():
-    """Per-session EDIT LOG (not a snapshot): the individual add/remove-symbol and create/delete-list
-    actions made since load. Save replays these onto the file as it is on disk, so two tabs editing
-    even the SAME list concurrently both keep their changes (symbol-level merge, not whole-list overwrite)."""
-    return st.session_state.setdefault("wl_ops", {"sym": {}, "created": set(), "deleted": set()})
-
-
-def _record_sym(list_name, sym, op):
-    """op = 'add' | 'remove'. Latest action for a (list, symbol) within this session wins."""
-    st.session_state.wl_dirty = True
-    _wl_ops()["sym"][(list_name, sym)] = op
-
-
-def _record_create(name):
-    st.session_state.wl_dirty = True
-    o = _wl_ops()
-    o["created"].add(name)
-    o["deleted"].discard(name)          # last list-level action wins
-
-
-def _record_delete(name):
-    st.session_state.wl_dirty = True
-    o = _wl_ops()
-    o["deleted"].add(name)
-    o["created"].discard(name)
-    for k in [k for k in o["sym"] if k[0] == name]:   # drop this list's pending symbol ops
-        o["sym"].pop(k, None)
+def _wl_edit(fn):
+    """Read the file, apply fn(data) to a copy, write it straight back (temp file + os.replace,
+    so a crash mid-write can't corrupt the lists). On failure the change is dropped and a red
+    error is shown on the next render. Returns True when written."""
+    import os
+    data = {k: list(v) for k, v in _read_watchlists_file().items()}
+    if fn(data) is False:                       # fn may veto (nothing to change)
+        return False
+    try:
+        WATCHLISTS_CSV.parent.mkdir(parents=True, exist_ok=True)
+        tmp = WATCHLISTS_CSV.with_suffix(".csv.tmp")
+        tmp.write_text(_wl_to_df(data).to_csv(index=False))
+        os.replace(tmp, WATCHLISTS_CSV)
+    except Exception as e:
+        st.session_state["_wl_error"] = f"❌ Couldn't save data/watchlists.csv — change not kept: {e}"
+        return False
+    return True
 
 
 def _wl_add_from_form():
     """on_click for '+ Add list' — runs before the next render, so setting active_list (the
     sidebar selectbox's key) here is safe."""
     name = str(st.session_state.get("new_wl_name", "")).strip()
-    data = _watchlists()
-    if name and name not in data:
+
+    def f(data):
+        if not name or name in data:
+            return False
         data[name] = []
+    if _wl_edit(f):
         st.session_state.active_list = name
-        _record_create(name)
 
 
 def wl_delete_list(name):
-    data = _watchlists()
-    if name in data:
+    def f(data):
+        if name not in data:
+            return False
         data.pop(name)
-        if st.session_state.get("active_list") == name:
-            st.session_state.active_list = next(iter(data), None)
-        _record_delete(name)
+    if _wl_edit(f) and st.session_state.get("active_list") == name:
+        st.session_state.active_list = next(iter(_watchlists()), None)
 
 
 def wl_toggle(list_name, sym):
-    data = _watchlists()
-    if list_name in data:
+    def f(data):
+        if list_name not in data:
+            return False
         lst = data[list_name]
-        if sym in lst:
-            lst.remove(sym); _record_sym(list_name, sym, "remove")
-        else:
-            lst.append(sym); _record_sym(list_name, sym, "add")
+        lst.remove(sym) if sym in lst else lst.append(sym)
+    _wl_edit(f)
 
 
 def wl_remove(list_name, sym):
-    data = _watchlists()
-    if list_name in data and sym in data[list_name]:
+    def f(data):
+        if list_name not in data or sym not in data[list_name]:
+            return False
         data[list_name].remove(sym)
-        _record_sym(list_name, sym, "remove")
+    _wl_edit(f)
 
 
 def _row_of(statekey):
@@ -196,54 +198,6 @@ def _int_button(table_key, symbols):
                                         on_click=_wl_click, args=(statekey, listkey))
     return labels, statekey, cfg
 
-
-def _write_local_wl(csv_text):
-    WATCHLISTS_CSV.parent.mkdir(parents=True, exist_ok=True)
-    WATCHLISTS_CSV.write_text(csv_text)
-
-
-def _apply_ops(remote, ops):
-    """Replay this session's edit log onto the on-disk state (symbol-level merge). Add/remove
-    apply to individual symbols, so simultaneous edits to the SAME list by two people both stick;
-    created lists appear, deleted lists drop. The only true conflict — one person adds a symbol
-    while the other removes that exact symbol from that exact list at the same moment — resolves
-    last-save-wins, which is unavoidable and harmless."""
-    merged = {k: list(v) for k, v in remote.items()}
-    for name in ops["created"]:
-        if name not in ops["deleted"]:
-            merged.setdefault(name, [])
-    for (lst, sym), op in ops["sym"].items():
-        if lst in ops["deleted"]:
-            continue
-        cur = merged.setdefault(lst, [])
-        if op == "add" and sym not in cur:
-            cur.append(sym)
-        elif op == "remove" and sym in cur:
-            cur.remove(sym)
-    for name in ops["deleted"]:
-        merged.pop(name, None)
-    return merged
-
-
-def _save_watchlists():
-    """Save to data/watchlists.csv by REPLAYING this session's edit log (add/remove-symbol,
-    create/delete-list) onto the file as it is on disk right now — a symbol-level merge, not a
-    whole-file overwrite. So two browser tabs editing at once both keep their changes."""
-    merged = _apply_ops(_read_watchlists_file(), _wl_ops())
-    try:
-        _write_local_wl(_wl_to_df(merged).to_csv(index=False))
-    except Exception as e:
-        return f"❌ Couldn't write data/watchlists.csv: {e}"
-    st.session_state.watchlists = merged
-    if st.session_state.get("active_list") not in merged:
-        st.session_state["active_list"] = next(iter(merged), None)
-    st.session_state.wl_dirty = False
-    st.session_state.wl_ops = {"sym": {}, "created": set(), "deleted": set()}
-    return "✅ Saved to data/watchlists.csv."
-
-
-def _wl_save_click():
-    st.session_state["_wl_status"] = _save_watchlists()
 
 _BADGE = {"IPO/NEW": "🟢", "SPLIT": "🟣", "BONUS": "🔵", "RIGHTS": "🟠",
           "DIVIDEND": "🟡", "DELISTED": "🔴", "INSUFFICIENT_HISTORY": "⚠️"}
@@ -368,6 +322,71 @@ st.session_state.setdefault("nonce", 0)   # bumped on Back -> clears table selec
 st.session_state.setdefault("group_view", None)   # {tier: value} of an open group page
 
 
+# Scroll keeper: remembers how far down each view is scrolled (browser sessionStorage) and puts you
+# back there after closing a stock/group page. The logic is compiled INTO THE PARENT PAGE (via
+# parent.Function): Streamlit replaces this iframe on reruns, and functions owned by a replaced
+# iframe stop running, so nothing long-lived may live in the iframe itself.
+_SCROLL_LOGIC = r"""
+const P = window, D = document;
+const scroller = () => {
+  const m = D.querySelector('[data-testid="stMain"]');
+  if (m && /(auto|scroll)/.test(P.getComputedStyle(m).overflowY)) return m;
+  return D.scrollingElement || D.documentElement;
+};
+if (!P.__sk) {
+  P.__sk = {key: null, h: 0, run: 0};
+  D.addEventListener("scroll", (e) => {
+    const t = e.target === D ? D.scrollingElement : e.target;
+    if (!P.__sk.key || t !== scroller()) return;
+    // a height change = Streamlit swapping the page content (the browser clamps scrollTop):
+    // not a user scroll, so don't record it
+    if (t.scrollHeight !== P.__sk.h) { P.__sk.h = t.scrollHeight; return; }
+    P.sessionStorage.setItem("sk:" + P.__sk.key, String(t.scrollTop));
+  }, true);
+}
+const run = ++P.__sk.run;                  // a newer call cancels an older restore loop
+P.__sk.key = null;                         // stop recording while we move things
+const done = () => { P.__sk.h = scroller().scrollHeight; P.__sk.key = KEY; };
+if (MODE === "none") { done(); return; }
+const target = MODE === "restore" ? +(P.sessionStorage.getItem("sk:" + KEY) || 0) : 0;
+let tries = 0, ok = 0;
+const tick = () => {
+  if (run !== P.__sk.run) return;
+  const s = scroller();
+  s.scrollTop = target;
+  ok = Math.abs(s.scrollTop - target) < 3 ? ok + 1 : 0;
+  if (ok >= 4 || ++tries > 50) return done();    // held ~0.4 s, or give up after ~5 s
+  P.setTimeout(tick, 100);
+};
+tick();
+"""
+_SCROLL_JS = """<script>
+(function () {
+  const P = window.parent;
+  if (P.__skVer !== %(ver)s) { P.__skFn = new P.Function("KEY", "MODE", %(logic)s); P.__skVer = %(ver)s; }
+  P.__skFn(%(key)s, %(mode)s);
+})();
+</script>"""
+
+
+def _scroll_keeper(view, record=True):
+    """Per-run hook: `view` names what's on screen ("page:…", "group:…", "detail"). Restores the
+    remembered scroll after Back, jumps to the top when the view changes, otherwise does nothing.
+    Best-effort JS: if Streamlit's page structure changes it silently stops working."""
+    ss = st.session_state
+    restore = ss.pop("_restore_scroll", False)
+    changed = view != ss.get("_last_view")
+    ss["_last_view"] = view
+    mode = "restore" if (restore and record) else ("top" if changed else "none")
+    ss["_sk_nonce"] = ss.get("_sk_nonce", 0) + (mode != "none")   # new html -> iframe re-runs
+    js = lambda v: json.dumps(v).replace("</", "<\\/")      # safe inside <script>
+    import hashlib
+    st.iframe(_SCROLL_JS % {"key": js(view if record else None), "mode": js(mode),
+                            "logic": js(_SCROLL_LOGIC),
+                            "ver": js(hashlib.md5(_SCROLL_LOGIC.encode()).hexdigest()[:8])}
+              + f"<!-- {ss['_sk_nonce']} -->", height=1)
+
+
 def open_detail(symbol):
     st.session_state.detail_symbol = symbol
     st.rerun()
@@ -375,6 +394,7 @@ def open_detail(symbol):
 
 def close_detail():
     st.session_state.detail_symbol = None
+    st.session_state["_restore_scroll"] = True
     st.session_state.nonce += 1
     st.rerun()
 
@@ -861,10 +881,17 @@ def page_screener():
 
     with st.sidebar:
         st.header("Pipeline filters")
-        lookback = st.slider("Momentum window (days)", 3, 5, 5)
-        min_up = st.slider("Up on ≥ N of those days", 1, lookback, min(4, lookback))
-        vol_mult = st.slider("Volume vs weekly avg (×)", 0.5, 3.0, 1.0, 0.1)
-        mcap_min = st.number_input("Min market cap (₹ Cr)", value=10000, step=1000, min_value=0)
+        # values kept under plain keys so they survive a trip to a stock page (widget state
+        # is dropped on runs where the widget isn't drawn)
+        ss = st.session_state
+        lookback = st.slider("Momentum window (days)", 3, 5, int(ss.get("_scr_lookback", 5)))
+        min_up = st.slider("Up on ≥ N of those days", 1, lookback,
+                           min(int(ss.get("_scr_minup", 4)), lookback))
+        vol_mult = st.slider("Volume vs weekly avg (×)", 0.5, 3.0,
+                             float(ss.get("_scr_vol", 1.0)), 0.1)
+        mcap_min = st.number_input("Min market cap (₹ Cr)", value=int(ss.get("_scr_mcap", 10000)),
+                                   step=1000, min_value=0)
+        ss.update(_scr_lookback=lookback, _scr_minup=min_up, _scr_vol=vol_mult, _scr_mcap=mcap_min)
 
     stages = run_pipeline(df, min_up, lookback, vol_mult, mcap_min)
     counts = [len(s) for _, s in stages]
@@ -982,6 +1009,7 @@ def open_group(path):
 
 def _close_group():
     st.session_state.group_view = None
+    st.session_state["_restore_scroll"] = True
     st.session_state.nonce += 1
 
 
@@ -1133,9 +1161,11 @@ def page_lows():
     asof = _asof(df)
     _freshness_banner(asof)
 
-    band_pct = st.slider("“At 52-week low” band (±%)", 0.5, 15.0, 2.0, 0.5,
+    band_pct = st.slider("“At 52-week low” band (±%)", 0.5, 15.0,
+                         float(st.session_state.get("_lows_band", 2.0)), 0.5,
                          help="A stock is flagged when its price is within this % of its "
                               "52-week low (0.5% ≈ sitting right on the low).")
+    st.session_state["_lows_band"] = band_pct
     d = taxonomy_filter(df.copy(), key="lows")
     d["price_n"] = pd.to_numeric(d.get("price"), errors="coerce")
     d["low_n"] = pd.to_numeric(d.get("low_52w_calc"), errors="coerce")
@@ -1418,8 +1448,7 @@ def page_watchlists():
     data = _watchlists()
     st.caption("Named watchlists saved to `data/watchlists.csv` on this computer — make one per "
                "person. Add stocks from any table with the in-row button (it adds to your "
-               "**active** list, picked in the sidebar). Edits are instant; click **💾 Save** to "
-               "write them to the file.")
+               "**active** list, picked in the sidebar). Changes save instantly to the file.")
 
     # create a new named list (callback runs pre-render, so it can set the sidebar's active_list)
     with st.form("new_wl", clear_on_submit=True):
@@ -1427,23 +1456,6 @@ def page_watchlists():
         c1.text_input("New watchlist name", key="new_wl_name",
                       placeholder="e.g. Manav, Dad", label_visibility="collapsed")
         c2.form_submit_button("➕ Add list", width="stretch", on_click=_wl_add_from_form)
-
-    # save / reload bar
-    dirty = st.session_state.get("wl_dirty", False)
-    s1, s2, s3 = st.columns([1, 1, 3])
-    s1.button("💾 Save", type="primary" if dirty else "secondary", width="stretch",
-              disabled=not dirty, on_click=_wl_save_click,
-              help="Write all watchlists to data/watchlists.csv.")
-    if s2.button("↻ Reload", width="stretch",
-                 help="Discard unsaved edits and reload the lists from the file."):
-        for k in ("watchlists", "wl_dirty", "wl_ops"):
-            st.session_state.pop(k, None)
-        st.session_state["_wl_status"] = "↻ Reloaded the lists from the file."
-        st.rerun()
-    if st.session_state.get("_wl_status"):
-        s3.caption(st.session_state["_wl_status"])
-    if dirty:
-        st.caption("● Unsaved changes — click **💾 Save** to keep them.")
 
     if not data:
         st.info("No watchlists yet. Create one above (e.g. your name and your dad’s).")
@@ -1476,15 +1488,18 @@ def page_watchlists():
 # Streamlit drops a widget's state on any run where that widget isn't drawn, so opening a stock
 # or group page used to wipe every page filter. Re-assigning the filter keys each run keeps
 # them (the documented multipage pattern). Buttons are skipped: their state can't be set.
-for _k in [k for k in st.session_state if isinstance(k, str) and k.startswith("tax_")
-           and not k.endswith("_clear")]:
+for _k in [k for k in st.session_state if isinstance(k, str)
+           and ((k.startswith("tax_") and not k.endswith("_clear"))
+                or k in ("nav_page", "active_list"))]:
     st.session_state[_k] = st.session_state[_k]
 
 if st.session_state.detail_symbol:
     render_detail(st.session_state.detail_symbol)
+    _scroll_keeper("detail", record=False)
     st.stop()
 if st.session_state.get("group_view"):
     render_group(st.session_state.group_view)
+    _scroll_keeper("group:" + json.dumps(st.session_state.group_view, sort_keys=True))
     st.stop()
 
 with st.sidebar:
@@ -1502,6 +1517,8 @@ with st.sidebar:
             st.session_state["active_list"] = _names[0]
         st.selectbox("Active watchlist", _names, key="active_list",
                      help="The in-row ☆ Add buttons add to this list.")
+    if st.session_state.get("_wl_error"):
+        st.error(st.session_state.pop("_wl_error"))
     st.divider()
 
 if page == "📊 Screener":
@@ -1514,3 +1531,4 @@ elif page == "⭐ Watchlists":
     page_watchlists()
 else:
     page_refresh()
+_scroll_keeper("page:" + page)
