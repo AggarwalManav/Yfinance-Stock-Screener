@@ -32,7 +32,7 @@ Issuer = something unrelated to the site → the ISP/DNS is redirecting it; swit
 ```
 seed/   tracked in git — a starter snapshot so the app has data on the very first launch
 data/   NOT tracked — your live data. Created from seed/ automatically on first run;
-        every refresh button and every watchlist Save writes here.
+        every refresh button and every watchlist change writes here.
 logs/   NOT tracked — one log file per job type
 ```
 Because `data/` is gitignored, `git pull` for code updates never conflicts with your refreshed
@@ -68,24 +68,23 @@ kills a running job, and nothing is half-written (just press it again). Same fro
 ## Dashboard views (sidebar radio)
 - **📊 Screener** — the staged momentum/volume funnel (unchanged behaviour).
 - **🏢 Sector analysis** — the **full numbered taxonomy tree** (broad sector › sector › industry ›
-  deep industry), top-5 by market cap at the deepest tier so like compares with like; near-52w-low
-  stocks carry a green tag.
+  deep industry), top-N (default 5) by market cap at the deepest tier so like compares with like;
+  near-52w-low stocks carry a green tag and **% below 52w high** is the bold column (the fair way to
+  compare how far a stock has fallen vs its rivals).
+  - **"Only the true top-N leaders"** (on by default): filters only *hide* leaders, so an industry
+    shrinks — or shows empty under its header — instead of promoting #6, #7… Turn it off to see the
+    N biggest stocks that pass the filters (each still labelled with its real rank).
+  - **↗ next to any heading** (all 4 tiers) opens a page with every stock in that group, ranked by
+    market cap within it; click a row to open the stock.
 - **📉 52-week lows** — stocks sitting on their 52-week low.
 - **⭐ Watchlists** — **shared, multi-user** watchlists. A **+ Add list** box creates a named list
   per person (e.g. *Manav*, *Dad*); pick the **active list** in the sidebar and every table's in-row
   button (☆ Add ⇄ ★ In list) adds to it, as does the detail page. Each list renders as its own table
-  with per-row **✖ Remove** and a **🗑️ Delete list** button. Edits are **instant in-session**; click
-  **💾 Save** to write them to `data/watchlists.csv` (shared by every browser tab on this computer).
-  **↻ Reload** discards unsaved edits and re-reads the file.
+  with per-row **✖ Remove** and a **🗑️ Delete list** button. **Every change saves instantly** to
+  `data/watchlists.csv` — no Save button; the file is the only copy, so every browser tab on this
+  computer sees the same lists.
   - **Active list:** pick it in the sidebar (**Active watchlist**); it's also shown with a 🎯 marker on
     the page. Every in-row ☆ button and the detail-page star add to *that* list.
-  - **Two tabs editing at once are safe (symbol-level merge):** Save doesn't overwrite the file with your
-    copy. It records your individual edits (add/remove-stock, create/delete-list) and, on Save, re-reads
-    the file on disk and **replays just those edits** onto it. So two people editing at once — even the
-    **same** list, even each other's lists — both keep their changes (your +Y and his +Z to "Dad" → both
-    land). The only unavoidable conflict is one person adding a stock while the other removes that *exact*
-    stock from that *exact* list at the same instant → last-save-wins (harmless). **↻ Reload** throws away
-    your unsaved edit log and re-pulls the shared lists.
 - **🔄 Data refresh** — trigger the price pull and see coverage counts (below).
 - Every view has a **cascading taxonomy filter**: pick any tier and the others constrain to match;
   pick a deep grain (e.g. *Shipping*) and the grains above it auto-fill to its parents.
@@ -101,7 +100,8 @@ kills a running job, and nothing is half-written (just press it again). Same fro
   on every pull (only new symbols get a fresh value), so it never drifts.
 - Sector/industry comes **entirely from screener.in** (India-correct, 4-tier) — no Yahoo, no toggle.
 - Tables are native `st.dataframe`; click a row to open a stock's detail page (which shows 52-week
-  **and** all-time high/low, % above each low, and clickable same-tier rivals).
+  **and** all-time high/low, % above each low, and clickable same-tier rivals). **← Back** returns to
+  the same page, filters, active watchlist and scroll position.
 
 ## Known limitations (honest)
 - **Market-cap coverage is ~100%** now that screener.in backfills the microcaps Yahoo `.info` can't
